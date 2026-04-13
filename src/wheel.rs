@@ -4,6 +4,7 @@ use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
+use bevy::render::view::NoFrustumCulling; // Fixes the invisible pulse bug
 use bevy::sprite::MaterialMesh2dBundle;
 use rand::Rng;
 use std::collections::HashMap;
@@ -55,9 +56,10 @@ pub struct WheelState {
 
 #[derive(Component)]
 pub struct WheelSlice {
+    pub index: usize,
     pub player: Player,
     pub base_angle: f32,
-    pub player_total_angle: f32, // Required for invariant scaling
+    pub player_total_angle: f32,
     pub current_angle: f32,
     pub start_offset: f32,
     pub phase_offset: f32,
@@ -195,13 +197,14 @@ fn spawn_wheel(
         .id();
 
     let mut current_angle = 0.0;
-    for (player, angle) in all_slices {
+    for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
         let color = *spin_colors.get(&player.name).unwrap();
         let mesh = meshes.add(build_slice_mesh(angle));
 
         let slice_entity = commands
             .spawn((
                 WheelSlice {
+                    index: idx,
                     player,
                     base_angle: angle,
                     player_total_angle,
@@ -216,6 +219,7 @@ fn spawn_wheel(
                     transform: Transform::from_rotation(Quat::from_rotation_z(current_angle)),
                     ..default()
                 },
+                NoFrustumCulling, // FIX: Prevents GPU from hiding the mesh when it pulses larger than its original size!
             ))
             .id();
 
@@ -254,7 +258,6 @@ fn rotate_wheel(
     let mut current_friction = config.base_friction;
     let mut is_dramatic_finish = false;
 
-    // Dramatic finish logic
     if wheel.is_party_mode && wheel.velocity < config.dramatic_finish_threshold {
         current_friction *= config.dramatic_friction_multiplier;
         is_dramatic_finish = true;
@@ -293,7 +296,6 @@ fn rotate_wheel(
         }
     }
 
-    // Sudden Respin Logic
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
         let mut chance = config.respin_base_chance_per_sec * time.delta_seconds() as f64;
@@ -313,15 +315,19 @@ fn party_pulse(
     mut meshes: ResMut<Assets<Mesh>>,
     mut query: Query<(&mut WheelSlice, &mut Transform, &Handle<Mesh>)>,
     config: Res<WheelConfig>,
+    mut debug_info: ResMut<WheelDebugInfo>,
 ) {
     let t = time.elapsed_seconds();
+
+    let mut slices: Vec<_> = query.iter_mut().collect();
+    slices.sort_by_key(|(slice, _, _)| slice.index);
+
     let mut player_perturbed_sums: HashMap<String, f32> = HashMap::new();
     let mut perturbed_sizes = Vec::new();
 
-    // Pass 1: Grow/Shrink independently and track the sums per player
-    for (slice, _, _) in query.iter() {
+    for (slice, _, _) in slices.iter() {
         let modifier =
-            1.0 + config.pulse_amplitude * (t * config.pulse_speed + slice.phase_offset).sin();
+            (config.pulse_amplitude * (t * config.pulse_speed + slice.phase_offset).sin()).exp();
         let perturbed_angle = slice.base_angle * modifier;
         perturbed_sizes.push(perturbed_angle);
 
@@ -330,9 +336,10 @@ fn party_pulse(
             .or_insert(0.0) += perturbed_angle;
     }
 
-    // Pass 2: Normalize sizes mathematically against each player's true probability block
     let mut current_offset = 0.0;
-    for (i, (mut slice, mut transform, mesh_handle)) in query.iter_mut().enumerate() {
+    let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
+
+    for (i, (slice, transform, mesh_handle)) in slices.iter_mut().enumerate() {
         let player_sum = player_perturbed_sums[&slice.player.name];
         let actual_angle = (perturbed_sizes[i] / player_sum) * slice.player_total_angle;
 
@@ -341,8 +348,20 @@ fn party_pulse(
         transform.rotation = Quat::from_rotation_z(current_offset);
         current_offset += actual_angle;
 
-        if let Some(mesh) = meshes.get_mut(mesh_handle) {
+        if let Some(mesh) = meshes.get_mut(*mesh_handle) {
             *mesh = build_slice_mesh(actual_angle);
+        }
+
+        live_chunks
+            .entry(slice.player.name.clone())
+            .or_default()
+            .push(actual_angle / (PI * 2.0));
+    }
+
+    // FIX: Safely mutate the Debug UI State every frame so the overlay numbers breathe!
+    for (name, _, chunks) in debug_info.equations.iter_mut() {
+        if let Some(new_chunks) = live_chunks.get(name) {
+            *chunks = new_chunks.clone();
         }
     }
 }
