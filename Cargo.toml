@@ -1,0 +1,12 @@
+[package]
+name = "gluecksrad"
+version = "0.1.0"
+edition = "2024" # Modern Rust
+
+[dependencies]
+# Bevy is the core engine. We use dynamic_linking for fast iteration on Linux.
+bevy = { version = "0.14", features = ["dynamic_linking", "wayland"] }
+bevy_egui = "0.28" # Matches Bevy 0.14
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+rand = "0.8"
