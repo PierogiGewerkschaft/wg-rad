@@ -51,8 +51,8 @@ pub struct AudioConfig {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            tick_duration: 0.03,
-            tick_base_freq: 1800.0,
+            tick_duration: 0.015,
+            tick_base_freq: 600.0,
             tick_volume: 0.4,
             respin_duration: 0.6,
             respin_start_freq: 300.0,
