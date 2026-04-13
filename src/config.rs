@@ -13,6 +13,7 @@ pub struct WheelConfig {
     pub respin_boost_max: f32,
     pub pulse_speed: f32,
     pub pulse_amplitude: f32,
+    pub wheel_screen_ratio: f32,
 }
 
 impl Default for WheelConfig {
@@ -29,24 +30,20 @@ impl Default for WheelConfig {
             respin_boost_max: 25.0,
             pulse_speed: 1.0,
             pulse_amplitude: 0.1,
+            wheel_screen_ratio: 0.8, // Fill 80% of the smallest dimension
         }
     }
 }
 
 #[derive(Resource)]
 pub struct AudioConfig {
-    // Tick Sound
     pub tick_duration: f32,
     pub tick_base_freq: f32,
     pub tick_volume: f32,
-
-    // Respin Sound
     pub respin_duration: f32,
     pub respin_start_freq: f32,
     pub respin_end_freq: f32,
     pub respin_volume: f32,
-
-    // Win Sound
     pub win_duration: f32,
     pub win_volume: f32,
 }
@@ -54,16 +51,14 @@ pub struct AudioConfig {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            tick_duration: 0.03,    // Very short, snappy
-            tick_base_freq: 1800.0, // High pitch physical click
+            tick_duration: 0.03,
+            tick_base_freq: 1800.0,
             tick_volume: 0.4,
-
-            respin_duration: 0.6, // Fast sweep up
+            respin_duration: 0.6,
             respin_start_freq: 300.0,
             respin_end_freq: 1200.0,
             respin_volume: 0.6,
-
-            win_duration: 2.0, // Long, happy chord decay
+            win_duration: 2.0,
             win_volume: 0.5,
         }
     }

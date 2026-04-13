@@ -6,13 +6,12 @@ use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
 use bevy::render::view::NoFrustumCulling;
-use bevy::sprite::MaterialMesh2dBundle;
-use bevy::sprite::Mesh2dHandle;
+use bevy::sprite::{MaterialMesh2dBundle, Mesh2dHandle};
 use rand::Rng;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
-const WHEEL_RADIUS: f32 = 300.0;
+pub const WHEEL_RADIUS: f32 = 300.0;
 const GAP_ANGLE: f32 = 0.005;
 const VISUAL_Y_OFFSET: f32 = -30.0;
 
@@ -26,18 +25,21 @@ impl Plugin for WheelPlugin {
             .add_systems(OnEnter(AppState::IdleParty), spawn_wheel)
             .add_systems(
                 Update,
-                rotate_wheel.run_if(in_state(AppState::SpinningNormal)),
+                (
+                    rotate_wheel.run_if(in_state(AppState::SpinningNormal)),
+                    (party_pulse, rotate_wheel)
+                        .chain()
+                        .run_if(in_state(AppState::SpinningParty)),
+                    party_pulse.run_if(in_state(AppState::IdleParty)),
+                    resize_wheel, // THE NEW RESPONSIVE MAGIC
+                ),
             )
-            .add_systems(
-                Update,
-                (party_pulse, rotate_wheel)
-                    .chain()
-                    .run_if(in_state(AppState::SpinningParty)),
-            )
-            .add_systems(Update, party_pulse.run_if(in_state(AppState::IdleParty)))
             .add_systems(OnExit(AppState::Result), cleanup_wheel);
     }
 }
+
+#[derive(Component)]
+pub struct ResponsiveContainer; // Marker for the root wheel object
 
 #[derive(Resource, Default)]
 pub struct CurrentPlayer {
@@ -73,25 +75,21 @@ fn build_slice_mesh(angle: f32) -> Mesh {
     let mut positions = vec![[0.0, 0.0, 0.0]];
     let mut normals = vec![[0.0, 0.0, 1.0]];
     let mut uvs = vec![[0.5, 0.5]];
-
     let start_angle = GAP_ANGLE / 2.0;
     let end_angle = angle - (GAP_ANGLE / 2.0);
     let effective_angle = (end_angle - start_angle).max(0.001);
     let resolution = (effective_angle * 30.0).max(3.0) as u32;
     let step = effective_angle / resolution as f32;
-
     for i in 0..=resolution {
         let a = start_angle + (i as f32 * step);
         positions.push([a.cos() * WHEEL_RADIUS, a.sin() * WHEEL_RADIUS, 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5]);
     }
-
     let mut indices = Vec::new();
     for i in 1..=resolution {
         indices.extend_from_slice(&[0, i, i + 1]);
     }
-
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
@@ -103,6 +101,25 @@ fn build_slice_mesh(angle: f32) -> Mesh {
     mesh
 }
 
+// System that scales the wheel and pointer whenever window size changes
+fn resize_wheel(
+    windows: Query<&Window>,
+    config: Res<WheelConfig>,
+    mut query: Query<&mut Transform, With<ResponsiveContainer>>,
+) {
+    let window = windows.single();
+    let min_dim = window.width().min(window.height());
+
+    // Scale factor: how much to scale 300.0 radius to fit the screen
+    let target_diameter = min_dim * config.wheel_screen_ratio;
+    let base_diameter = WHEEL_RADIUS * 2.0;
+    let scale_factor = target_diameter / base_diameter;
+
+    for mut transform in query.iter_mut() {
+        transform.scale = Vec3::splat(scale_factor);
+    }
+}
+
 fn spawn_wheel(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -110,7 +127,6 @@ fn spawn_wheel(
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
     mut debug_info: ResMut<WheelDebugInfo>,
-    _config: Res<WheelConfig>,
 ) {
     let active_players: Vec<_> = player_list
         .players
@@ -138,26 +154,18 @@ fn spawn_wheel(
 
     let base_prob = 1.0 / active_players.len() as f32;
     let player_total_angle = base_prob * PI * 2.0;
-    let chunks_per_player = 4;
-    let min_chunk = 0.035;
-
     let mut all_slices = Vec::new();
     debug_info.equations.clear();
 
     for player in &active_players {
         let mut chunks = Vec::new();
         let mut rem = base_prob;
-        for i in 0..(chunks_per_player - 1) {
-            let max_alloc = rem - (chunks_per_player - 1 - i) as f32 * min_chunk;
-            if max_alloc <= min_chunk {
-                break;
-            }
-            let val = rng.gen_range(min_chunk..max_alloc);
+        for i in 0..3 {
+            let val = rng.gen_range(0.035..(rem - (3 - i) as f32 * 0.035).max(0.036));
             chunks.push(val);
             rem -= val;
         }
         chunks.push(rem);
-
         debug_info
             .equations
             .push((player.name.clone(), base_prob, chunks.clone()));
@@ -184,19 +192,27 @@ fn spawn_wheel(
         }
     }
 
-    let is_party = *state.get() == AppState::IdleParty;
-    let wheel_entity = commands
+    // Root Container for Responsive Scaling
+    let root = commands
         .spawn((
-            WheelState {
-                velocity: 0.0, // Start idle
-                rotation: 0.0,
-                is_party_mode: is_party,
-                last_slice_idx: None,
-            },
+            ResponsiveContainer,
             SpatialBundle {
                 transform: Transform::from_xyz(0.0, VISUAL_Y_OFFSET, 0.0),
                 ..default()
             },
+        ))
+        .id();
+
+    let is_party = *state.get() == AppState::IdleParty;
+    let wheel_entity = commands
+        .spawn((
+            WheelState {
+                velocity: 0.0,
+                rotation: 0.0,
+                is_party_mode: is_party,
+                last_slice_idx: None,
+            },
+            SpatialBundle::default(),
         ))
         .id();
 
@@ -227,16 +243,21 @@ fn spawn_wheel(
         current_angle += angle;
     }
 
-    commands.spawn((
-        MaterialMesh2dBundle {
-            mesh: meshes.add(RegularPolygon::new(20.0, 3)).into(),
-            material: materials.add(Color::srgb(1.0, 1.0, 1.0)),
-            transform: Transform::from_xyz(0.0, WHEEL_RADIUS + 20.0 + VISUAL_Y_OFFSET, 10.0)
-                .with_rotation(Quat::from_rotation_z(PI)),
-            ..default()
-        },
-        WheelPointer,
-    ));
+    let pointer = commands
+        .spawn((
+            MaterialMesh2dBundle {
+                mesh: meshes.add(RegularPolygon::new(20.0, 3)).into(),
+                material: materials.add(Color::srgb(1.0, 1.0, 1.0)),
+                transform: Transform::from_xyz(0.0, WHEEL_RADIUS + 20.0, 10.0)
+                    .with_rotation(Quat::from_rotation_z(PI)),
+                ..default()
+            },
+            WheelPointer,
+        ))
+        .id();
+
+    commands.entity(root).add_child(wheel_entity);
+    commands.entity(root).add_child(pointer);
 }
 
 #[derive(Component)]
@@ -256,25 +277,20 @@ fn rotate_wheel(
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
         return;
     };
-
     if wheel.velocity == 0.0 && transform.rotation == Quat::IDENTITY {
         let mut rng = rand::thread_rng();
         wheel.velocity = rng.gen_range(config.initial_velocity_min..config.initial_velocity_max);
     }
-
     let mut current_friction = config.base_friction;
     let mut is_dramatic_finish = false;
-
     if wheel.is_party_mode && wheel.velocity < config.dramatic_finish_threshold {
         current_friction *= config.dramatic_friction_multiplier;
         is_dramatic_finish = true;
     }
-
     wheel.velocity -= current_friction * time.delta_seconds();
     if wheel.velocity < 0.0 {
         wheel.velocity = 0.0;
     }
-
     let delta = wheel.velocity * time.delta_seconds();
     wheel.rotation = (wheel.rotation + delta) % (PI * 2.0);
     transform.rotation = Quat::from_rotation_z(wheel.rotation);
@@ -290,7 +306,6 @@ fn rotate_wheel(
             current_idx = Some(slice.index);
             current_player.name = slice.player.name.clone();
             current_player.color = slice.color;
-
             if wheel.velocity <= 0.0 {
                 winner.player = Some(slice.player.clone());
                 let srgba = slice.color.to_srgba();
@@ -304,25 +319,21 @@ fn rotate_wheel(
             break;
         }
     }
-
     if wheel.last_slice_idx != current_idx {
         if wheel.last_slice_idx.is_some() {
             crate::audio::play_tick(&audio, wheel.velocity);
         }
         wheel.last_slice_idx = current_idx;
     }
-
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
         let mut chance = config.respin_base_chance_per_sec * time.delta_seconds() as f64;
         if is_dramatic_finish {
             chance *= config.respin_dramatic_chance_multiplier;
         }
-
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
             crate::audio::play_respin(&audio);
-
             commands.spawn((
                 Text2dBundle {
                     text: Text::from_section(
@@ -333,7 +344,7 @@ fn rotate_wheel(
                             ..default()
                         },
                     ),
-                    transform: Transform::from_xyz(0.0, VISUAL_Y_OFFSET, 50.0),
+                    transform: Transform::from_xyz(0.0, 0.0, 50.0),
                     ..default()
                 },
                 crate::ui::FloatingText {
@@ -353,54 +364,38 @@ fn party_pulse(
     mut frame_count: Local<u32>,
 ) {
     let t = time.elapsed_seconds();
-
     let mut items: Vec<_> = query.iter_mut().collect();
     items.sort_by_key(|(_, s, _, _)| s.index);
-
     if items.is_empty() {
-        if *frame_count % 60 == 0 {
-            warn!("Party Pulse: No WheelSlices found in ECS!");
-        }
-        *frame_count += 1;
         return;
     }
 
     let mut player_sums: HashMap<String, f32> = HashMap::new();
     let mut next_angles = Vec::with_capacity(items.len());
-
-    // Composite pseudo-noise for organic randomness
     for (_, slice, _, _) in items.iter() {
         let s = config.pulse_speed;
         let idx_offset = slice.index as f32 * 2.1;
-
         let wave1 = (t * s + idx_offset).sin();
         let wave2 = (t * s * 2.3 + idx_offset * 1.4).sin() * 0.5;
         let wave3 = (t * s * 5.7 + idx_offset * 0.7).sin() * 0.25;
         let combined_noise = (wave1 + wave2 + wave3) / 1.75;
-
         let modifier = 1.0 + (config.pulse_amplitude * combined_noise);
         let perturbed = (slice.base_angle * modifier).max(0.01);
-
         next_angles.push(perturbed);
         *player_sums.entry(slice.player.name.clone()).or_insert(0.0) += perturbed;
     }
 
     let mut current_offset = 0.0;
     let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
-
     for (i, (_, slice, transform, mesh_handle)) in items.iter_mut().enumerate() {
         let sum = player_sums[&slice.player.name];
         let actual = (next_angles[i] / sum) * slice.player_total_angle;
-
         slice.current_angle = actual;
         slice.start_offset = current_offset;
-
         transform.rotation = Quat::from_rotation_z(current_offset);
-
         if let Some(mesh) = meshes.get_mut(&mesh_handle.0) {
             *mesh = build_slice_mesh(actual);
         }
-
         live_chunks
             .entry(slice.player.name.clone())
             .or_default()
@@ -413,19 +408,21 @@ fn party_pulse(
             *chunks = new_vals.clone();
         }
     }
-
     *frame_count += 1;
 }
 
 fn cleanup_wheel(
     mut commands: Commands,
-    query: Query<Entity, With<WheelState>>,
-    pointer: Query<Entity, With<WheelPointer>>,
+    query: Query<
+        Entity,
+        Or<(
+            With<WheelState>,
+            With<WheelPointer>,
+            With<ResponsiveContainer>,
+        )>,
+    >,
 ) {
-    if let Ok(ent) = query.get_single() {
-        commands.entity(ent).despawn_recursive();
-    }
-    if let Ok(ent) = pointer.get_single() {
+    for ent in query.iter() {
         commands.entity(ent).despawn_recursive();
     }
 }
