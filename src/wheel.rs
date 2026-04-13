@@ -1,4 +1,4 @@
-use crate::player::{PlayerList, Winner};
+use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
@@ -6,6 +6,10 @@ use bevy::render::render_resource::PrimitiveTopology;
 use bevy::sprite::MaterialMesh2dBundle;
 use rand::Rng;
 use std::f32::consts::PI;
+
+const WHEEL_RADIUS: f32 = 300.0;
+const GAP_ANGLE: f32 = 0.02; // ~1.14 degrees of separation
+const VISUAL_Y_OFFSET: f32 = -30.0; // Counter-balances the Top UI Panel
 
 pub struct WheelPlugin;
 
@@ -29,7 +33,10 @@ impl Plugin for WheelPlugin {
 }
 
 #[derive(Resource, Default)]
-pub struct CurrentPlayer(pub String);
+pub struct CurrentPlayer {
+    pub name: String,
+    pub color: Color,
+}
 
 #[derive(Component)]
 pub struct WheelState {
@@ -40,27 +47,29 @@ pub struct WheelState {
 
 #[derive(Component)]
 pub struct WheelSlice {
-    pub player_name: String,
+    pub player: Player,
     pub base_angle: f32,
     pub current_angle: f32,
     pub start_offset: f32,
     pub phase_offset: f32,
 }
 
-// Builds a perfect, gapless pie slice starting exactly at angle 0
 fn build_slice_mesh(angle: f32) -> Mesh {
-    let radius = 300.0;
     let mut positions = vec![[0.0, 0.0, 0.0]];
     let mut normals = vec![[0.0, 0.0, 1.0]];
     let mut uvs = vec![[0.5, 0.5]];
 
-    // Resolution based on arc size for smooth edges at 120fps
-    let resolution = (angle * 30.0).max(3.0) as u32;
-    let step = angle / resolution as f32;
+    // Apply subtractive padding for section borders
+    let start_angle = GAP_ANGLE / 2.0;
+    let end_angle = angle - (GAP_ANGLE / 2.0);
+    let effective_angle = (end_angle - start_angle).max(0.001);
+
+    let resolution = (effective_angle * 30.0).max(3.0) as u32;
+    let step = effective_angle / resolution as f32;
 
     for i in 0..=resolution {
-        let a = i as f32 * step;
-        positions.push([a.cos() * radius, a.sin() * radius, 0.0]);
+        let a = start_angle + (i as f32 * step);
+        positions.push([a.cos() * WHEEL_RADIUS, a.sin() * WHEEL_RADIUS, 0.0]);
         normals.push([0.0, 0.0, 1.0]);
         uvs.push([0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5]);
     }
@@ -88,25 +97,30 @@ fn spawn_wheel(
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
 ) {
-    let active_players: Vec<_> = player_list.players.iter().filter(|p| p.is_active).collect();
+    let active_players: Vec<_> = player_list
+        .players
+        .iter()
+        .filter(|p| p.is_active)
+        .cloned()
+        .collect();
     if active_players.is_empty() {
         return;
     }
 
     let mut rng = rand::thread_rng();
-    let chunks_per_player = 2; // Keep it clean, not too many slivers
+    let chunks_per_player = 2;
     let base_prob = 1.0 / active_players.len() as f32;
 
     let mut all_slices = Vec::new();
     for player in &active_players {
-        let mut divisions: Vec<f32> = (0..chunks_per_player)
-            .map(|_| rng.gen_range(0.1..1.0))
+        let divisions: Vec<f32> = (0..chunks_per_player)
+            .map(|_| rng.gen_range(0.2..1.0))
             .collect();
         let sum: f32 = divisions.iter().sum();
 
         for div in divisions {
             let slice_angle = ((div / sum) * base_prob) * PI * 2.0;
-            all_slices.push((player.name.clone(), player.color_seed, slice_angle));
+            all_slices.push((player.clone(), slice_angle));
         }
     }
 
@@ -121,20 +135,26 @@ fn spawn_wheel(
                 rotation: 0.0,
                 is_party_mode: is_party,
             },
-            SpatialBundle::default(),
+            SpatialBundle {
+                transform: Transform::from_xyz(0.0, VISUAL_Y_OFFSET, 0.0),
+                ..default()
+            },
         ))
         .id();
 
     let mut current_angle = 0.0;
-    for (name, color_seed, angle) in all_slices {
-        // Nice pastel colors to avoid eye strain
-        let color = Color::hsl(color_seed * 360.0, 0.7, 0.6);
+    for (player, angle) in all_slices {
+        let color = Color::srgb(
+            player.color_rgb[0],
+            player.color_rgb[1],
+            player.color_rgb[2],
+        );
         let mesh = meshes.add(build_slice_mesh(angle));
 
         let slice_entity = commands
             .spawn((
                 WheelSlice {
-                    player_name: name,
+                    player,
                     base_angle: angle,
                     current_angle: angle,
                     start_offset: current_angle,
@@ -153,12 +173,14 @@ fn spawn_wheel(
         current_angle += angle;
     }
 
-    // Static Pointer at the top (PI/2 or 90 degrees)
+    // Pointer Alignment: Radius is 20. Origin is centroid.
+    // Tip distance to origin is 20. Target Y is WHEEL_RADIUS.
+    // Translation Y = WHEEL_RADIUS + Tip Distance = 320.
     commands.spawn((
         MaterialMesh2dBundle {
-            mesh: meshes.add(RegularPolygon::new(25.0, 3)).into(),
-            material: materials.add(Color::srgb(0.9, 0.1, 0.1)),
-            transform: Transform::from_xyz(0.0, 320.0, 10.0)
+            mesh: meshes.add(RegularPolygon::new(20.0, 3)).into(),
+            material: materials.add(Color::srgb(1.0, 1.0, 1.0)),
+            transform: Transform::from_xyz(0.0, WHEEL_RADIUS + 20.0 + VISUAL_Y_OFFSET, 10.0)
                 .with_rotation(Quat::from_rotation_z(PI)),
             ..default()
         },
@@ -181,7 +203,6 @@ fn rotate_wheel(
         return;
     };
 
-    // Constant smooth friction
     wheel.velocity -= 3.5 * time.delta_seconds();
     if wheel.velocity < 0.0 {
         wheel.velocity = 0.0;
@@ -191,8 +212,7 @@ fn rotate_wheel(
     wheel.rotation = (wheel.rotation + delta) % (PI * 2.0);
     transform.rotation = Quat::from_rotation_z(wheel.rotation);
 
-    // Exact Mathematical Hit Detection
-    // The pointer is visually at PI / 2. Map this into the wheel's local reverse rotation.
+    // Hit Detection invariant: Map pointer (PI/2) into inverse local rotation.
     let mut local_ptr = (PI / 2.0 - wheel.rotation) % (PI * 2.0);
     if local_ptr < 0.0 {
         local_ptr += PI * 2.0;
@@ -200,21 +220,25 @@ fn rotate_wheel(
 
     for slice in slice_query.iter() {
         if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
-            current_player.0 = slice.player_name.clone();
+            current_player.name = slice.player.name.clone();
+            current_player.color = Color::srgb(
+                slice.player.color_rgb[0],
+                slice.player.color_rgb[1],
+                slice.player.color_rgb[2],
+            );
 
             if wheel.velocity <= 0.0 {
-                winner.0 = Some(slice.player_name.clone());
+                winner.0 = Some(slice.player.clone());
                 next_state.set(AppState::Result);
             }
             break;
         }
     }
 
-    // Party Mode Respin trigger
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
         if rng.gen_range(0.0..1.0) < (0.005 * time.delta_seconds()) {
-            wheel.velocity += rng.gen_range(10.0..20.0); // SURPRISE RESPIN!
+            wheel.velocity += rng.gen_range(10.0..20.0);
         }
     }
 }
@@ -227,7 +251,6 @@ fn party_pulse(
     let t = time.elapsed_seconds();
     let mut total_target = 0.0;
 
-    // Pass 1: Calculate target sizes using Sine waves
     let mut targets = Vec::new();
     for (slice, _, _) in query.iter() {
         let modifier = 1.0 + 0.7 * (t * 4.0 + slice.phase_offset).sin();
@@ -236,7 +259,6 @@ fn party_pulse(
         total_target += target_angle;
     }
 
-    // Pass 2: Normalize sizes to equal exactly 2 PI and update
     let mut current_offset = 0.0;
     for (i, (mut slice, mut transform, mesh_handle)) in query.iter_mut().enumerate() {
         let actual_angle = (targets[i] / total_target) * PI * 2.0;
@@ -246,7 +268,6 @@ fn party_pulse(
         transform.rotation = Quat::from_rotation_z(current_offset);
         current_offset += actual_angle;
 
-        // Mutate the mesh vertices live (Super fast for 120 FPS)
         if let Some(mesh) = meshes.get_mut(mesh_handle) {
             *mesh = build_slice_mesh(actual_angle);
         }

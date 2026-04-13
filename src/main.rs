@@ -1,7 +1,7 @@
+mod player;
 mod state;
 mod ui;
 mod wheel;
-mod player;
 
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
@@ -19,11 +19,7 @@ fn main() {
         }))
         .add_plugins(EguiPlugin)
         .init_state::<AppState>()
-        .add_plugins((
-            player::PlayerPlugin,
-            ui::UiPlugin,
-            wheel::WheelPlugin,
-        ))
+        .add_plugins((player::PlayerPlugin, ui::UiPlugin, wheel::WheelPlugin))
         .add_systems(Startup, setup_camera)
         .run();
 }

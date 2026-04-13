@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use serde::{Serialize, Deserialize};
+use serde::{Deserialize, Serialize};
 use std::fs;
 
 pub struct PlayerPlugin;
@@ -7,15 +7,24 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PlayerList::load())
-           .insert_resource(Winner::default());
+            .insert_resource(Winner::default());
     }
 }
+
+// Predefined high-contrast palette (Crimson, Azure, Amber, Emerald, Amethyst)
+pub const PALETTE: [[f32; 3]; 5] = [
+    [0.9, 0.15, 0.3],
+    [0.15, 0.6, 0.9],
+    [0.95, 0.75, 0.1],
+    [0.15, 0.8, 0.4],
+    [0.6, 0.25, 0.8],
+];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Player {
     pub name: String,
     pub is_active: bool,
-    pub color_seed: f32, // Used to generate a consistent color
+    pub color_rgb: [f32; 3],
 }
 
 #[derive(Resource, Serialize, Deserialize)]
@@ -24,27 +33,35 @@ pub struct PlayerList {
 }
 
 #[derive(Resource, Default)]
-pub struct Winner(pub Option<String>);
+pub struct Winner(pub Option<Player>);
 
 impl PlayerList {
     pub fn load() -> Self {
-        if let Ok(data) = fs::read_to_string("players.json") {
-            if let Ok(list) = serde_json::from_str(&data) {
-                return list;
-            }
+        if let Ok(data) = fs::read_to_string("players.json")
+            && let Ok(list) = serde_json::from_str(&data)
+        {
+            return list;
         }
-        // Default data if file is missing
+
         Self {
             players: vec![
-                Player { name: "Alice".into(), is_active: true, color_seed: 0.1 },
-                Player { name: "Bob".into(), is_active: true, color_seed: 0.4 },
-                Player { name: "Charlie".into(), is_active: true, color_seed: 0.7 },
-            ]
+                Player {
+                    name: "Player 1".into(),
+                    is_active: true,
+                    color_rgb: PALETTE[0],
+                },
+                Player {
+                    name: "Player 2".into(),
+                    is_active: true,
+                    color_rgb: PALETTE[1],
+                },
+            ],
         }
     }
 
     pub fn save(&self) {
-        let data = serde_json::to_string_pretty(self).unwrap();
-        fs::write("players.json", data).unwrap();
+        if let Ok(data) = serde_json::to_string_pretty(self) {
+            let _ = fs::write("players.json", data);
+        }
     }
 }
