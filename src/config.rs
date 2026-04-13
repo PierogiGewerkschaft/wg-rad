@@ -27,8 +27,8 @@ impl Default for WheelConfig {
             respin_dramatic_chance_multiplier: 4.0,
             respin_boost_min: 15.0,
             respin_boost_max: 25.0,
-            pulse_speed: 6.0,
-            pulse_amplitude: 0.9,
+            pulse_speed: 1.0,
+            pulse_amplitude: 0.1,
         }
     }
 }

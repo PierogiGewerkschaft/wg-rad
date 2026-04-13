@@ -36,7 +36,6 @@ fn main() {
             ui::UiPlugin,
             wheel::WheelPlugin,
         ))
-        .add_systems(Startup, setup_camera)
         .add_systems(Startup, (setup_camera, configure_egui_fonts))
         .run();
 }

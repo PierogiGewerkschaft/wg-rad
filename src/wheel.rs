@@ -7,6 +7,7 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
 use bevy::render::view::NoFrustumCulling;
 use bevy::sprite::MaterialMesh2dBundle;
+use bevy::sprite::Mesh2dHandle;
 use rand::Rng;
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -65,7 +66,6 @@ pub struct WheelSlice {
     pub player_total_angle: f32,
     pub current_angle: f32,
     pub start_offset: f32,
-    pub phase_offset: f32,
     pub color: Color,
 }
 
@@ -110,7 +110,7 @@ fn spawn_wheel(
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
     mut debug_info: ResMut<WheelDebugInfo>,
-    config: Res<WheelConfig>,
+    _config: Res<WheelConfig>,
 ) {
     let active_players: Vec<_> = player_list
         .players
@@ -188,7 +188,7 @@ fn spawn_wheel(
     let wheel_entity = commands
         .spawn((
             WheelState {
-                velocity: rng.gen_range(config.initial_velocity_min..config.initial_velocity_max),
+                velocity: 0.0, // Start idle
                 rotation: 0.0,
                 is_party_mode: is_party,
                 last_slice_idx: None,
@@ -212,7 +212,6 @@ fn spawn_wheel(
                     player_total_angle,
                     current_angle: angle,
                     start_offset: current_angle,
-                    phase_offset: rng.gen_range(0.0..10.0),
                     color,
                 },
                 MaterialMesh2dBundle {
@@ -257,6 +256,11 @@ fn rotate_wheel(
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
         return;
     };
+
+    if wheel.velocity == 0.0 && transform.rotation == Quat::IDENTITY {
+        let mut rng = rand::thread_rng();
+        wheel.velocity = rng.gen_range(config.initial_velocity_min..config.initial_velocity_max);
+    }
 
     let mut current_friction = config.base_friction;
     let mut is_dramatic_finish = false;
@@ -317,7 +321,7 @@ fn rotate_wheel(
 
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
-            crate::audio::play_respin(&audio); // <--- Triggers Respin Sound!
+            crate::audio::play_respin(&audio);
 
             commands.spawn((
                 Text2dBundle {
@@ -343,58 +347,74 @@ fn rotate_wheel(
 fn party_pulse(
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut query: Query<(&mut WheelSlice, &mut Transform, &Handle<Mesh>)>,
+    mut query: Query<(Entity, &mut WheelSlice, &mut Transform, &Mesh2dHandle)>,
     config: Res<WheelConfig>,
     mut debug_info: ResMut<WheelDebugInfo>,
+    mut frame_count: Local<u32>,
 ) {
     let t = time.elapsed_seconds();
-    let mut slice_data: Vec<_> = query.iter().map(|(s, _, _)| s).collect();
-    slice_data.sort_by_key(|s| s.index);
 
-    let mut player_sums: HashMap<String, f32> = HashMap::new();
-    let mut unnormalized_sizes = vec![0.0; slice_data.len()];
+    let mut items: Vec<_> = query.iter_mut().collect();
+    items.sort_by_key(|(_, s, _, _)| s.index);
 
-    for (i, s) in slice_data.iter().enumerate() {
-        let modifier = 1.0
-            + config.pulse_amplitude.clamp(0.0, 0.95)
-                * (t * config.pulse_speed + s.phase_offset).sin();
-        let size = s.base_angle * modifier;
-        unnormalized_sizes[i] = size;
-        *player_sums.entry(s.player.name.clone()).or_insert(0.0) += size;
+    if items.is_empty() {
+        if *frame_count % 60 == 0 {
+            warn!("Party Pulse: No WheelSlices found in ECS!");
+        }
+        *frame_count += 1;
+        return;
     }
 
-    let mut actual_angles = vec![0.0; slice_data.len()];
-    let mut offsets = vec![0.0; slice_data.len()];
+    let mut player_sums: HashMap<String, f32> = HashMap::new();
+    let mut next_angles = Vec::with_capacity(items.len());
+
+    // Composite pseudo-noise for organic randomness
+    for (_, slice, _, _) in items.iter() {
+        let s = config.pulse_speed;
+        let idx_offset = slice.index as f32 * 2.1;
+
+        let wave1 = (t * s + idx_offset).sin();
+        let wave2 = (t * s * 2.3 + idx_offset * 1.4).sin() * 0.5;
+        let wave3 = (t * s * 5.7 + idx_offset * 0.7).sin() * 0.25;
+        let combined_noise = (wave1 + wave2 + wave3) / 1.75;
+
+        let modifier = 1.0 + (config.pulse_amplitude * combined_noise);
+        let perturbed = (slice.base_angle * modifier).max(0.01);
+
+        next_angles.push(perturbed);
+        *player_sums.entry(slice.player.name.clone()).or_insert(0.0) += perturbed;
+    }
+
     let mut current_offset = 0.0;
     let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
 
-    for (i, s) in slice_data.iter().enumerate() {
-        let sum = player_sums[&s.player.name];
-        let actual = (unnormalized_sizes[i] / sum) * s.player_total_angle;
-        actual_angles[i] = actual;
-        offsets[i] = current_offset;
-        current_offset += actual;
+    for (i, (_, slice, transform, mesh_handle)) in items.iter_mut().enumerate() {
+        let sum = player_sums[&slice.player.name];
+        let actual = (next_angles[i] / sum) * slice.player_total_angle;
+
+        slice.current_angle = actual;
+        slice.start_offset = current_offset;
+
+        transform.rotation = Quat::from_rotation_z(current_offset);
+
+        if let Some(mesh) = meshes.get_mut(&mesh_handle.0) {
+            *mesh = build_slice_mesh(actual);
+        }
+
         live_chunks
-            .entry(s.player.name.clone())
+            .entry(slice.player.name.clone())
             .or_default()
             .push(actual / (PI * 2.0));
-    }
-
-    for (mut s, mut transform, mesh_handle) in query.iter_mut() {
-        let idx = s.index;
-        s.current_angle = actual_angles[idx];
-        s.start_offset = offsets[idx];
-        transform.rotation = Quat::from_rotation_z(offsets[idx]);
-        if let Some(mesh) = meshes.get_mut(mesh_handle) {
-            *mesh = build_slice_mesh(actual_angles[idx]);
-        }
+        current_offset += actual;
     }
 
     for (name, _, chunks) in debug_info.equations.iter_mut() {
-        if let Some(new_chunks) = live_chunks.get(name) {
-            *chunks = new_chunks.clone();
+        if let Some(new_vals) = live_chunks.get(name) {
+            *chunks = new_vals.clone();
         }
     }
+
+    *frame_count += 1;
 }
 
 fn cleanup_wheel(

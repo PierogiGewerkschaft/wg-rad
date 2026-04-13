@@ -56,10 +56,14 @@ fn animate_floating_text(
 fn handle_idle_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    touches: Res<Touches>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Space) || mouse.just_pressed(MouseButton::Left) {
+    if keyboard.just_pressed(KeyCode::Space)
+        || mouse.just_pressed(MouseButton::Left)
+        || touches.any_just_pressed()
+    {
         if *state.get() == AppState::IdleNormal {
             next_state.set(AppState::SpinningNormal);
         }
@@ -76,38 +80,68 @@ fn render_menu(
     mut debug_settings: ResMut<DebugSettings>,
     mut new_player_name: Local<String>,
 ) {
+    let ctx = contexts.ctx_mut();
+    let screen_width = ctx.screen_rect().width();
+    let win_width = if screen_width < 600.0 {
+        screen_width * 0.9
+    } else {
+        400.0
+    };
+
     let mut state_changed = false;
     egui::Window::new("Configuration")
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
-        .show(contexts.ctx_mut(), |ui| {
-            ui.vertical_centered(|ui| {
+        .default_width(win_width)
+        .show(ctx, |ui: &mut egui::Ui| {
+            ui.vertical_centered(|ui: &mut egui::Ui| {
+                ui.add_space(10.0);
                 ui.heading(egui::RichText::new("Glücksrad").size(32.0).strong());
                 ui.add_space(20.0);
             });
-            let mut to_remove = None;
-            for (i, player) in player_list.players.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    if ui.checkbox(&mut player.is_active, "").changed() {
+
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui: &mut egui::Ui| {
+                    let mut to_remove = None;
+                    for (i, player) in player_list.players.iter_mut().enumerate() {
+                        ui.horizontal(|ui: &mut egui::Ui| {
+                            if ui
+                                .add(egui::Checkbox::new(&mut player.is_active, ""))
+                                .changed()
+                            {
+                                state_changed = true;
+                            }
+                            ui.label(egui::RichText::new(&player.name).size(20.0));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui: &mut egui::Ui| {
+                                    if ui.button(egui::RichText::new("✕").size(18.0)).clicked() {
+                                        to_remove = Some(i);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(5.0);
+                    }
+                    if let Some(i) = to_remove {
+                        player_list.players.remove(i);
                         state_changed = true;
                     }
-                    ui.label(egui::RichText::new(&player.name).size(18.0));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("✕").clicked() {
-                            to_remove = Some(i);
-                        }
-                    });
                 });
-            }
-            if let Some(i) = to_remove {
-                player_list.players.remove(i);
-                state_changed = true;
-            }
+
             ui.separator();
-            ui.horizontal(|ui| {
-                ui.text_edit_singleline(&mut *new_player_name);
-                if ui.button("Add").clicked() && !new_player_name.is_empty() {
+            ui.add_space(10.0);
+            ui.horizontal(|ui: &mut egui::Ui| {
+                let edit = ui.add_sized(
+                    [ui.available_width() - 80.0, 30.0],
+                    egui::TextEdit::singleline(&mut *new_player_name).hint_text("Name..."),
+                );
+                if (ui.button(egui::RichText::new("Add").size(18.0)).clicked()
+                    || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                    && !new_player_name.is_empty()
+                {
                     player_list.players.push(Player {
                         name: new_player_name.clone(),
                         is_active: true,
@@ -116,26 +150,35 @@ fn render_menu(
                     state_changed = true;
                 }
             });
+
             if state_changed {
                 player_list.save();
             }
+
             ui.add_space(20.0);
-            ui.vertical_centered(|ui| {
+            ui.vertical_centered(|ui: &mut egui::Ui| {
                 if ui
-                    .add_sized([200.0, 40.0], egui::Button::new("Normal Spin"))
+                    .add_sized(
+                        [ui.available_width() * 0.8, 50.0],
+                        egui::Button::new(egui::RichText::new("🎡 Normal Spin").size(22.0)),
+                    )
                     .clicked()
                 {
                     next_state.set(AppState::IdleNormal);
                 }
-                ui.add_space(10.0);
+                ui.add_space(15.0);
                 if ui
-                    .add_sized([200.0, 40.0], egui::Button::new("Party Mode"))
+                    .add_sized(
+                        [ui.available_width() * 0.8, 50.0],
+                        egui::Button::new(egui::RichText::new("🎉 Party Mode").size(22.0)),
+                    )
                     .clicked()
                 {
                     next_state.set(AppState::IdleParty);
                 }
-                ui.add_space(10.0);
+                ui.add_space(20.0);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
+                ui.add_space(10.0);
             });
         });
 }
@@ -148,15 +191,16 @@ fn render_spin_overlay(
     debug_info: Res<WheelDebugInfo>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
+    let ctx = contexts.ctx_mut();
     egui::TopBottomPanel::top("spin_tracker")
-        .exact_height(80.0)
-        .frame(egui::Frame::none().fill(egui::Color32::from_black_alpha(200)))
-        .show(contexts.ctx_mut(), |ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(15.0);
+        .exact_height(100.0)
+        .frame(egui::Frame::none().fill(egui::Color32::from_black_alpha(220)))
+        .show(ctx, |ui: &mut egui::Ui| {
+            ui.vertical_centered(|ui: &mut egui::Ui| {
+                ui.add_space(25.0);
                 if *state.get() == AppState::IdleNormal || *state.get() == AppState::IdleParty {
                     ui.label(
-                        egui::RichText::new("CLICK or PRESS SPACE to Spin!")
+                        egui::RichText::new("TAP to Spin!")
                             .size(36.0)
                             .strong()
                             .color(egui::Color32::YELLOW),
@@ -170,7 +214,7 @@ fn render_spin_overlay(
                     );
                     ui.label(
                         egui::RichText::new(&current_player.name)
-                            .size(36.0)
+                            .size(42.0)
                             .strong()
                             .color(active_color),
                     );
@@ -185,7 +229,7 @@ fn render_spin_overlay(
                     .fill(egui::Color32::from_black_alpha(200))
                     .inner_margin(10.0),
             )
-            .show(contexts.ctx_mut(), |ui| {
+            .show(ctx, |ui: &mut egui::Ui| {
                 if let Some(fps) = diagnostics.get(&FrameTimeDiagnosticsPlugin::FPS)
                     && let Some(value) = fps.smoothed()
                 {
@@ -219,32 +263,45 @@ fn render_result(
     mut player_list: ResMut<PlayerList>,
     winner: Res<Winner>,
 ) {
+    let ctx = contexts.ctx_mut();
+    let screen_width = ctx.screen_rect().width();
+    let win_width = if screen_width < 600.0 {
+        screen_width * 0.9
+    } else {
+        450.0
+    };
+
     egui::Window::new("Result")
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
-        .show(contexts.ctx_mut(), |ui| {
-            ui.vertical_centered(|ui| {
+        .default_width(win_width)
+        .show(ctx, |ui: &mut egui::Ui| {
+            ui.vertical_centered(|ui: &mut egui::Ui| {
+                ui.add_space(10.0);
                 if let Some(player) = &winner.player {
                     let egui_color = egui::Color32::from_rgb(
                         winner.spin_color[0],
                         winner.spin_color[1],
                         winner.spin_color[2],
                     );
-                    ui.label(egui::RichText::new("Winner!").size(24.0));
-                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new("Winner!").size(28.0));
+                    ui.add_space(15.0);
                     ui.label(
                         egui::RichText::new(&player.name)
-                            .size(48.0)
+                            .size(56.0)
                             .strong()
                             .color(egui_color),
                     );
                 }
-                ui.add_space(30.0);
+                ui.add_space(40.0);
+
                 if ui
                     .add_sized(
-                        [250.0, 40.0],
-                        egui::Button::new("Remove Winner & Spin Again"),
+                        [ui.available_width() * 0.9, 60.0],
+                        egui::Button::new(
+                            egui::RichText::new("Next Round (Remove Winner)").size(20.0),
+                        ),
                     )
                     .clicked()
                 {
@@ -256,13 +313,17 @@ fn render_result(
                     }
                     next_state.set(AppState::IdleNormal);
                 }
-                ui.add_space(10.0);
+                ui.add_space(15.0);
                 if ui
-                    .add_sized([250.0, 40.0], egui::Button::new("Back to Menu"))
+                    .add_sized(
+                        [ui.available_width() * 0.9, 50.0],
+                        egui::Button::new(egui::RichText::new("Back to Menu").size(20.0)),
+                    )
                     .clicked()
                 {
                     next_state.set(AppState::Menu);
                 }
+                ui.add_space(10.0);
             });
         });
 }
