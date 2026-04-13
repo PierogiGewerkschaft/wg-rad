@@ -1,3 +1,4 @@
+use crate::config::WheelConfig;
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
 use bevy::prelude::*;
@@ -5,17 +6,19 @@ use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
 use bevy::sprite::MaterialMesh2dBundle;
 use rand::Rng;
+use std::collections::HashMap;
 use std::f32::consts::PI;
 
 const WHEEL_RADIUS: f32 = 300.0;
-const GAP_ANGLE: f32 = 0.02; // ~1.14 degrees of separation
-const VISUAL_Y_OFFSET: f32 = -30.0; // Counter-balances the Top UI Panel
+const GAP_ANGLE: f32 = 0.005;
+const VISUAL_Y_OFFSET: f32 = -30.0;
 
 pub struct WheelPlugin;
 
 impl Plugin for WheelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentPlayer>()
+            .init_resource::<WheelDebugInfo>()
             .add_systems(OnEnter(AppState::SpinningNormal), spawn_wheel)
             .add_systems(OnEnter(AppState::SpinningParty), spawn_wheel)
             .add_systems(
@@ -38,6 +41,11 @@ pub struct CurrentPlayer {
     pub color: Color,
 }
 
+#[derive(Resource, Default)]
+pub struct WheelDebugInfo {
+    pub equations: Vec<(String, f32, Vec<f32>)>,
+}
+
 #[derive(Component)]
 pub struct WheelState {
     pub velocity: f32,
@@ -49,9 +57,11 @@ pub struct WheelState {
 pub struct WheelSlice {
     pub player: Player,
     pub base_angle: f32,
+    pub player_total_angle: f32, // Required for invariant scaling
     pub current_angle: f32,
     pub start_offset: f32,
     pub phase_offset: f32,
+    pub color: Color,
 }
 
 fn build_slice_mesh(angle: f32) -> Mesh {
@@ -59,11 +69,9 @@ fn build_slice_mesh(angle: f32) -> Mesh {
     let mut normals = vec![[0.0, 0.0, 1.0]];
     let mut uvs = vec![[0.5, 0.5]];
 
-    // Apply subtractive padding for section borders
     let start_angle = GAP_ANGLE / 2.0;
     let end_angle = angle - (GAP_ANGLE / 2.0);
     let effective_angle = (end_angle - start_angle).max(0.001);
-
     let resolution = (effective_angle * 30.0).max(3.0) as u32;
     let step = effective_angle / resolution as f32;
 
@@ -96,6 +104,8 @@ fn spawn_wheel(
     mut materials: ResMut<Assets<ColorMaterial>>,
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
+    mut debug_info: ResMut<WheelDebugInfo>,
+    config: Res<WheelConfig>,
 ) {
     let active_players: Vec<_> = player_list
         .players
@@ -108,30 +118,72 @@ fn spawn_wheel(
     }
 
     let mut rng = rand::thread_rng();
-    let chunks_per_player = 2;
+    let hue_step = 360.0 / active_players.len() as f32;
+    let base_hue = rng.gen_range(0.0..360.0);
+    let mut hues: Vec<f32> = (0..active_players.len())
+        .map(|i| (base_hue + i as f32 * hue_step) % 360.0)
+        .collect();
+    use rand::seq::SliceRandom;
+    hues.shuffle(&mut rng);
+
+    let mut spin_colors = HashMap::new();
+    for (i, player) in active_players.iter().enumerate() {
+        spin_colors.insert(player.name.clone(), Color::hsl(hues[i], 0.85, 0.6));
+    }
+
     let base_prob = 1.0 / active_players.len() as f32;
+    let player_total_angle = base_prob * PI * 2.0;
+    let chunks_per_player = 4;
+    let min_chunk = 0.035;
 
     let mut all_slices = Vec::new();
-    for player in &active_players {
-        let divisions: Vec<f32> = (0..chunks_per_player)
-            .map(|_| rng.gen_range(0.2..1.0))
-            .collect();
-        let sum: f32 = divisions.iter().sum();
+    debug_info.equations.clear();
 
-        for div in divisions {
-            let slice_angle = ((div / sum) * base_prob) * PI * 2.0;
-            all_slices.push((player.clone(), slice_angle));
+    for player in &active_players {
+        let mut chunks = Vec::new();
+        let mut rem = base_prob;
+        for i in 0..(chunks_per_player - 1) {
+            let max_alloc = rem - (chunks_per_player - 1 - i) as f32 * min_chunk;
+            if max_alloc <= min_chunk {
+                break;
+            }
+            let val = rng.gen_range(min_chunk..max_alloc);
+            chunks.push(val);
+            rem -= val;
+        }
+        chunks.push(rem);
+
+        debug_info
+            .equations
+            .push((player.name.clone(), base_prob, chunks.clone()));
+        for chunk_prob in chunks {
+            all_slices.push((player.clone(), chunk_prob * PI * 2.0));
         }
     }
 
-    use rand::seq::SliceRandom;
-    all_slices.shuffle(&mut rng);
+    if active_players.len() > 1 {
+        let mut attempts = 0;
+        loop {
+            all_slices.shuffle(&mut rng);
+            let mut valid = true;
+            for i in 0..all_slices.len() {
+                if all_slices[i].0.name == all_slices[(i + 1) % all_slices.len()].0.name {
+                    valid = false;
+                    break;
+                }
+            }
+            if valid || attempts > 2000 {
+                break;
+            }
+            attempts += 1;
+        }
+    }
 
     let is_party = *state.get() == AppState::SpinningParty;
     let wheel_entity = commands
         .spawn((
             WheelState {
-                velocity: rng.gen_range(18.0..28.0),
+                velocity: rng.gen_range(config.initial_velocity_min..config.initial_velocity_max),
                 rotation: 0.0,
                 is_party_mode: is_party,
             },
@@ -144,11 +196,7 @@ fn spawn_wheel(
 
     let mut current_angle = 0.0;
     for (player, angle) in all_slices {
-        let color = Color::srgb(
-            player.color_rgb[0],
-            player.color_rgb[1],
-            player.color_rgb[2],
-        );
+        let color = *spin_colors.get(&player.name).unwrap();
         let mesh = meshes.add(build_slice_mesh(angle));
 
         let slice_entity = commands
@@ -156,9 +204,11 @@ fn spawn_wheel(
                 WheelSlice {
                     player,
                     base_angle: angle,
+                    player_total_angle,
                     current_angle: angle,
                     start_offset: current_angle,
                     phase_offset: rng.gen_range(0.0..10.0),
+                    color,
                 },
                 MaterialMesh2dBundle {
                     mesh: mesh.into(),
@@ -173,9 +223,6 @@ fn spawn_wheel(
         current_angle += angle;
     }
 
-    // Pointer Alignment: Radius is 20. Origin is centroid.
-    // Tip distance to origin is 20. Target Y is WHEEL_RADIUS.
-    // Translation Y = WHEEL_RADIUS + Tip Distance = 320.
     commands.spawn((
         MaterialMesh2dBundle {
             mesh: meshes.add(RegularPolygon::new(20.0, 3)).into(),
@@ -198,12 +245,22 @@ fn rotate_wheel(
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
+    config: Res<WheelConfig>,
 ) {
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
         return;
     };
 
-    wheel.velocity -= 3.5 * time.delta_seconds();
+    let mut current_friction = config.base_friction;
+    let mut is_dramatic_finish = false;
+
+    // Dramatic finish logic
+    if wheel.is_party_mode && wheel.velocity < config.dramatic_finish_threshold {
+        current_friction *= config.dramatic_friction_multiplier;
+        is_dramatic_finish = true;
+    }
+
+    wheel.velocity -= current_friction * time.delta_seconds();
     if wheel.velocity < 0.0 {
         wheel.velocity = 0.0;
     }
@@ -212,7 +269,6 @@ fn rotate_wheel(
     wheel.rotation = (wheel.rotation + delta) % (PI * 2.0);
     transform.rotation = Quat::from_rotation_z(wheel.rotation);
 
-    // Hit Detection invariant: Map pointer (PI/2) into inverse local rotation.
     let mut local_ptr = (PI / 2.0 - wheel.rotation) % (PI * 2.0);
     if local_ptr < 0.0 {
         local_ptr += PI * 2.0;
@@ -221,24 +277,33 @@ fn rotate_wheel(
     for slice in slice_query.iter() {
         if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
             current_player.name = slice.player.name.clone();
-            current_player.color = Color::srgb(
-                slice.player.color_rgb[0],
-                slice.player.color_rgb[1],
-                slice.player.color_rgb[2],
-            );
+            current_player.color = slice.color;
 
             if wheel.velocity <= 0.0 {
-                winner.0 = Some(slice.player.clone());
+                winner.player = Some(slice.player.clone());
+                let srgba = slice.color.to_srgba();
+                winner.spin_color = [
+                    (srgba.red * 255.0) as u8,
+                    (srgba.green * 255.0) as u8,
+                    (srgba.blue * 255.0) as u8,
+                ];
                 next_state.set(AppState::Result);
             }
             break;
         }
     }
 
+    // Sudden Respin Logic
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
-        if rng.gen_range(0.0..1.0) < (0.005 * time.delta_seconds()) {
-            wheel.velocity += rng.gen_range(10.0..20.0);
+        let mut chance = config.respin_base_chance_per_sec * time.delta_seconds() as f64;
+
+        if is_dramatic_finish {
+            chance *= config.respin_dramatic_chance_multiplier;
+        }
+
+        if rng.gen_bool(chance.clamp(0.0, 1.0)) {
+            wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
         }
     }
 }
@@ -247,21 +312,29 @@ fn party_pulse(
     time: Res<Time>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut query: Query<(&mut WheelSlice, &mut Transform, &Handle<Mesh>)>,
+    config: Res<WheelConfig>,
 ) {
     let t = time.elapsed_seconds();
-    let mut total_target = 0.0;
+    let mut player_perturbed_sums: HashMap<String, f32> = HashMap::new();
+    let mut perturbed_sizes = Vec::new();
 
-    let mut targets = Vec::new();
+    // Pass 1: Grow/Shrink independently and track the sums per player
     for (slice, _, _) in query.iter() {
-        let modifier = 1.0 + 0.7 * (t * 4.0 + slice.phase_offset).sin();
-        let target_angle = slice.base_angle * modifier;
-        targets.push(target_angle);
-        total_target += target_angle;
+        let modifier =
+            1.0 + config.pulse_amplitude * (t * config.pulse_speed + slice.phase_offset).sin();
+        let perturbed_angle = slice.base_angle * modifier;
+        perturbed_sizes.push(perturbed_angle);
+
+        *player_perturbed_sums
+            .entry(slice.player.name.clone())
+            .or_insert(0.0) += perturbed_angle;
     }
 
+    // Pass 2: Normalize sizes mathematically against each player's true probability block
     let mut current_offset = 0.0;
     for (i, (mut slice, mut transform, mesh_handle)) in query.iter_mut().enumerate() {
-        let actual_angle = (targets[i] / total_target) * PI * 2.0;
+        let player_sum = player_perturbed_sums[&slice.player.name];
+        let actual_angle = (perturbed_sizes[i] / player_sum) * slice.player_total_angle;
 
         slice.current_angle = actual_angle;
         slice.start_offset = current_offset;
