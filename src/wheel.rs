@@ -317,6 +317,8 @@ fn rotate_wheel(
 
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
+            crate::audio::play_respin(&audio); // <--- Triggers Respin Sound!
+
             commands.spawn((
                 Text2dBundle {
                     text: Text::from_section(
@@ -346,7 +348,6 @@ fn party_pulse(
     mut debug_info: ResMut<WheelDebugInfo>,
 ) {
     let t = time.elapsed_seconds();
-
     let mut slice_data: Vec<_> = query.iter().map(|(s, _, _)| s).collect();
     slice_data.sort_by_key(|s| s.index);
 
@@ -354,7 +355,6 @@ fn party_pulse(
     let mut unnormalized_sizes = vec![0.0; slice_data.len()];
 
     for (i, s) in slice_data.iter().enumerate() {
-        // Safe linear bounds. 1.0 +/- 0.95 = range of 0.05x to 1.95x
         let modifier = 1.0
             + config.pulse_amplitude.clamp(0.0, 0.95)
                 * (t * config.pulse_speed + s.phase_offset).sin();
