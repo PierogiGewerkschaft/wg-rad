@@ -4,7 +4,9 @@ use bevy::prelude::*;
 pub enum AppState {
     #[default]
     Menu,
+    IdleNormal,
     SpinningNormal,
+    IdleParty,
     SpinningParty,
     Result,
 }

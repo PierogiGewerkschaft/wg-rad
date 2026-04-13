@@ -1,10 +1,11 @@
+use crate::audio::AudioEngine;
 use crate::config::WheelConfig;
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
-use bevy::render::view::NoFrustumCulling; // Fixes the invisible pulse bug
+use bevy::render::view::NoFrustumCulling;
 use bevy::sprite::MaterialMesh2dBundle;
 use rand::Rng;
 use std::collections::HashMap;
@@ -20,18 +21,19 @@ impl Plugin for WheelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentPlayer>()
             .init_resource::<WheelDebugInfo>()
-            .add_systems(OnEnter(AppState::SpinningNormal), spawn_wheel)
-            .add_systems(OnEnter(AppState::SpinningParty), spawn_wheel)
+            .add_systems(OnEnter(AppState::IdleNormal), spawn_wheel)
+            .add_systems(OnEnter(AppState::IdleParty), spawn_wheel)
             .add_systems(
                 Update,
                 rotate_wheel.run_if(in_state(AppState::SpinningNormal)),
             )
             .add_systems(
                 Update,
-                (rotate_wheel, party_pulse)
+                (party_pulse, rotate_wheel)
                     .chain()
                     .run_if(in_state(AppState::SpinningParty)),
             )
+            .add_systems(Update, party_pulse.run_if(in_state(AppState::IdleParty)))
             .add_systems(OnExit(AppState::Result), cleanup_wheel);
     }
 }
@@ -52,6 +54,7 @@ pub struct WheelState {
     pub velocity: f32,
     pub rotation: f32,
     pub is_party_mode: bool,
+    pub last_slice_idx: Option<usize>,
 }
 
 #[derive(Component)]
@@ -181,13 +184,14 @@ fn spawn_wheel(
         }
     }
 
-    let is_party = *state.get() == AppState::SpinningParty;
+    let is_party = *state.get() == AppState::IdleParty;
     let wheel_entity = commands
         .spawn((
             WheelState {
                 velocity: rng.gen_range(config.initial_velocity_min..config.initial_velocity_max),
                 rotation: 0.0,
                 is_party_mode: is_party,
+                last_slice_idx: None,
             },
             SpatialBundle {
                 transform: Transform::from_xyz(0.0, VISUAL_Y_OFFSET, 0.0),
@@ -199,8 +203,6 @@ fn spawn_wheel(
     let mut current_angle = 0.0;
     for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
         let color = *spin_colors.get(&player.name).unwrap();
-        let mesh = meshes.add(build_slice_mesh(angle));
-
         let slice_entity = commands
             .spawn((
                 WheelSlice {
@@ -214,15 +216,14 @@ fn spawn_wheel(
                     color,
                 },
                 MaterialMesh2dBundle {
-                    mesh: mesh.into(),
+                    mesh: meshes.add(build_slice_mesh(angle)).into(),
                     material: materials.add(color),
                     transform: Transform::from_rotation(Quat::from_rotation_z(current_angle)),
                     ..default()
                 },
-                NoFrustumCulling, // FIX: Prevents GPU from hiding the mesh when it pulses larger than its original size!
+                NoFrustumCulling,
             ))
             .id();
-
         commands.entity(wheel_entity).add_child(slice_entity);
         current_angle += angle;
     }
@@ -250,6 +251,8 @@ fn rotate_wheel(
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
     config: Res<WheelConfig>,
+    audio: Option<Res<AudioEngine>>,
+    mut commands: Commands,
 ) {
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
         return;
@@ -277,8 +280,10 @@ fn rotate_wheel(
         local_ptr += PI * 2.0;
     }
 
+    let mut current_idx = None;
     for slice in slice_query.iter() {
         if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
+            current_idx = Some(slice.index);
             current_player.name = slice.player.name.clone();
             current_player.color = slice.color;
 
@@ -296,16 +301,39 @@ fn rotate_wheel(
         }
     }
 
+    if wheel.last_slice_idx != current_idx {
+        if wheel.last_slice_idx.is_some() {
+            crate::audio::play_tick(&audio, wheel.velocity);
+        }
+        wheel.last_slice_idx = current_idx;
+    }
+
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
         let mut chance = config.respin_base_chance_per_sec * time.delta_seconds() as f64;
-
         if is_dramatic_finish {
             chance *= config.respin_dramatic_chance_multiplier;
         }
 
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
+            commands.spawn((
+                Text2dBundle {
+                    text: Text::from_section(
+                        "RESPIN!",
+                        TextStyle {
+                            font_size: 100.0,
+                            color: Color::srgb(1.0, 0.8, 0.1),
+                            ..default()
+                        },
+                    ),
+                    transform: Transform::from_xyz(0.0, VISUAL_Y_OFFSET, 50.0),
+                    ..default()
+                },
+                crate::ui::FloatingText {
+                    timer: Timer::from_seconds(1.5, TimerMode::Once),
+                },
+            ));
         }
     }
 }
@@ -319,46 +347,49 @@ fn party_pulse(
 ) {
     let t = time.elapsed_seconds();
 
-    let mut slices: Vec<_> = query.iter_mut().collect();
-    slices.sort_by_key(|(slice, _, _)| slice.index);
+    let mut slice_data: Vec<_> = query.iter().map(|(s, _, _)| s).collect();
+    slice_data.sort_by_key(|s| s.index);
 
-    let mut player_perturbed_sums: HashMap<String, f32> = HashMap::new();
-    let mut perturbed_sizes = Vec::new();
+    let mut player_sums: HashMap<String, f32> = HashMap::new();
+    let mut unnormalized_sizes = vec![0.0; slice_data.len()];
 
-    for (slice, _, _) in slices.iter() {
-        let modifier =
-            (config.pulse_amplitude * (t * config.pulse_speed + slice.phase_offset).sin()).exp();
-        let perturbed_angle = slice.base_angle * modifier;
-        perturbed_sizes.push(perturbed_angle);
-
-        *player_perturbed_sums
-            .entry(slice.player.name.clone())
-            .or_insert(0.0) += perturbed_angle;
+    for (i, s) in slice_data.iter().enumerate() {
+        // Safe linear bounds. 1.0 +/- 0.95 = range of 0.05x to 1.95x
+        let modifier = 1.0
+            + config.pulse_amplitude.clamp(0.0, 0.95)
+                * (t * config.pulse_speed + s.phase_offset).sin();
+        let size = s.base_angle * modifier;
+        unnormalized_sizes[i] = size;
+        *player_sums.entry(s.player.name.clone()).or_insert(0.0) += size;
     }
 
+    let mut actual_angles = vec![0.0; slice_data.len()];
+    let mut offsets = vec![0.0; slice_data.len()];
     let mut current_offset = 0.0;
     let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
 
-    for (i, (slice, transform, mesh_handle)) in slices.iter_mut().enumerate() {
-        let player_sum = player_perturbed_sums[&slice.player.name];
-        let actual_angle = (perturbed_sizes[i] / player_sum) * slice.player_total_angle;
-
-        slice.current_angle = actual_angle;
-        slice.start_offset = current_offset;
-        transform.rotation = Quat::from_rotation_z(current_offset);
-        current_offset += actual_angle;
-
-        if let Some(mesh) = meshes.get_mut(*mesh_handle) {
-            *mesh = build_slice_mesh(actual_angle);
-        }
-
+    for (i, s) in slice_data.iter().enumerate() {
+        let sum = player_sums[&s.player.name];
+        let actual = (unnormalized_sizes[i] / sum) * s.player_total_angle;
+        actual_angles[i] = actual;
+        offsets[i] = current_offset;
+        current_offset += actual;
         live_chunks
-            .entry(slice.player.name.clone())
+            .entry(s.player.name.clone())
             .or_default()
-            .push(actual_angle / (PI * 2.0));
+            .push(actual / (PI * 2.0));
     }
 
-    // FIX: Safely mutate the Debug UI State every frame so the overlay numbers breathe!
+    for (mut s, mut transform, mesh_handle) in query.iter_mut() {
+        let idx = s.index;
+        s.current_angle = actual_angles[idx];
+        s.start_offset = offsets[idx];
+        transform.rotation = Quat::from_rotation_z(offsets[idx]);
+        if let Some(mesh) = meshes.get_mut(mesh_handle) {
+            *mesh = build_slice_mesh(actual_angles[idx]);
+        }
+    }
+
     for (name, _, chunks) in debug_info.equations.iter_mut() {
         if let Some(new_chunks) = live_chunks.get(name) {
             *chunks = new_chunks.clone();

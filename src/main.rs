@@ -1,4 +1,6 @@
+mod audio;
 mod config;
+mod particles;
 mod player;
 mod state;
 mod ui;
@@ -24,7 +26,13 @@ fn main() {
         .add_plugins(FrameTimeDiagnosticsPlugin)
         .init_state::<AppState>()
         .init_resource::<config::WheelConfig>()
-        .add_plugins((player::PlayerPlugin, ui::UiPlugin, wheel::WheelPlugin))
+        .add_plugins((
+            player::PlayerPlugin,
+            audio::AudioPlugin,
+            particles::ParticlePlugin,
+            ui::UiPlugin,
+            wheel::WheelPlugin,
+        ))
         .add_systems(Startup, setup_camera)
         .run();
 }
