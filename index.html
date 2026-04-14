@@ -31,11 +31,15 @@
         height: 100%;
         background-color: #000;
         overflow: hidden;
+        overscroll-behavior-y: auto;
         /* Prevent bounce effects on iOS */
         position: fixed;
         touch-action: none;
       }
       #game-canvas {
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        box-sizing: border-box;
         width: 100%;
         height: 100%;
         outline: none;
