@@ -6,6 +6,3 @@ filehash = false
 [serve]
 port = 8080
 open = true
-
-[tools]
-wasm_opt = "version_latest"
