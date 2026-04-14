@@ -46,7 +46,7 @@ jobs:
         uses: actions/configure-pages@v4
 
       - name: Build with Trunk
-        run: TRUNK_TOOLS_WASM_OPT=wasm-opt trunk build --release --no-hash --public-url /${{ github.event.repository.name }}/
+        run: trunk build --release --public-url /${{ github.event.repository.name }}/
 
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3
