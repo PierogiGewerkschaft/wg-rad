@@ -115,8 +115,10 @@ fn render_menu(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
-        .default_width(win_width)
+        .min_width(win_width)
+        .max_width(win_width)
         .show(ctx, |ui: &mut egui::Ui| {
+            ui.set_max_width(win_width);
             ui.vertical_centered(|ui: &mut egui::Ui| {
                 ui.add_space(10.0);
                 ui.heading(egui::RichText::new("WG-Rad").size(32.0).strong());

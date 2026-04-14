@@ -30,7 +30,7 @@ impl Default for WheelConfig {
             respin_boost_max: 25.0,
             pulse_speed: 1.0,
             pulse_amplitude: 0.1,
-            wheel_screen_ratio: 0.8, // Fill 80% of the smallest dimension
+            wheel_screen_ratio: 0.9, // Fill 90% of the smallest dimension
         }
     }
 }
