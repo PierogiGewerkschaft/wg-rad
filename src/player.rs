@@ -1,6 +1,5 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::fs;
 
 pub struct PlayerPlugin;
 
@@ -35,34 +34,88 @@ pub struct DebugSettings {
 }
 
 impl PlayerList {
-    pub fn load() -> Self {
-        // Use v2 to avoid crashing from old JSON formats
-        if let Ok(data) = fs::read_to_string("players_v2.json")
-            && let Ok(list) = serde_json::from_str(&data)
-        {
-            return list;
-        }
+    fn default_players() -> Self {
         Self {
             players: vec![
                 Player {
-                    name: "Player 1".into(),
+                    name: "Dorian".into(),
                     is_active: true,
                 },
                 Player {
-                    name: "Player 2".into(),
+                    name: "Jonas".into(),
                     is_active: true,
                 },
                 Player {
-                    name: "Player 3".into(),
+                    name: "Kilian".into(),
                     is_active: true,
+                },
+                Player {
+                    name: "Tobias".into(),
+                    is_active: true,
+                },
+                Player {
+                    name: "Adrian".into(),
+                    is_active: false,
+                },
+                Player {
+                    name: "Daniel".into(),
+                    is_active: false,
+                },
+                Player {
+                    name: "Mathias".into(),
+                    is_active: false,
+                },
+                Player {
+                    name: "Corbi".into(),
+                    is_active: false,
                 },
             ],
         }
     }
+    pub fn load() -> Self {
+        // Try reading from browser LocalStorage on the web
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                if let Ok(Some(storage)) = window.local_storage() {
+                    if let Ok(Some(json)) = storage.get_item("glucksrad_players") {
+                        if let Ok(players) = serde_json::from_str(&json) {
+                            return PlayerList { players };
+                        }
+                    }
+                }
+            }
+            Self::default_players()
+        }
 
+        // Try reading from file on PC/Mac
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Ok(json) = std::fs::read_to_string("players.json") {
+                if let Ok(players) = serde_json::from_str(&json) {
+                    return PlayerList { players };
+                }
+            }
+            Self::default_players()
+        }
+    }
     pub fn save(&self) {
-        if let Ok(data) = serde_json::to_string_pretty(self) {
-            let _ = fs::write("players_v2.json", data);
+        let json = serde_json::to_string(&self.players).unwrap_or_default();
+
+        // Use browser LocalStorage on the web
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                if let Ok(Some(storage)) = window.local_storage() {
+                    let _ = storage.set_item("glucksrad_players", &json);
+                }
+            }
+        }
+
+        // Keep using standard files on PC/Mac
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = std::fs::write("players.json", json);
         }
     }
 }

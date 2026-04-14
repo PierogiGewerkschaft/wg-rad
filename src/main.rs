@@ -20,6 +20,7 @@ fn main() {
                 present_mode: bevy::window::PresentMode::AutoVsync,
                 fit_canvas_to_parent: true,
                 canvas: Some("#game-canvas".into()),
+                ime_enabled: true,
                 ..default()
             }),
             ..default()

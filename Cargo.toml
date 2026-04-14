@@ -13,6 +13,7 @@ hound = "3.5"
 
 getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
+web-sys = { version = "0.3.95", features = ["Window", "Storage"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bevy = { version = "0.14", features = ["wayland", "dynamic_linking"] }
