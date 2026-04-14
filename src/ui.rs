@@ -1,9 +1,11 @@
+use crate::audio::AudioEngine;
 use crate::player::{DebugSettings, Player, PlayerList, Winner};
 use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::{EguiContexts, egui};
+use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
 pub struct UiPlugin;
 
@@ -53,17 +55,28 @@ fn animate_floating_text(
     }
 }
 
+fn try_init_audio(commands: &mut Commands, engine: &Option<ResMut<AudioEngine>>) {
+    if engine.is_none()
+        && let Ok(manager) = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
+    {
+        commands.insert_resource(AudioEngine { manager });
+    }
+}
+
 fn handle_idle_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
+    mut commands: Commands,
+    engine: Option<ResMut<AudioEngine>>,
 ) {
     if keyboard.just_pressed(KeyCode::Space)
         || mouse.just_pressed(MouseButton::Left)
         || touches.any_just_pressed()
     {
+        try_init_audio(&mut commands, &engine);
         if *state.get() == AppState::IdleNormal {
             next_state.set(AppState::SpinningNormal);
         }
@@ -79,6 +92,8 @@ fn render_menu(
     mut player_list: ResMut<PlayerList>,
     mut debug_settings: ResMut<DebugSettings>,
     mut new_player_name: Local<String>,
+    mut commands: Commands,
+    engine: Option<ResMut<AudioEngine>>,
 ) {
     let ctx = contexts.ctx_mut();
     let screen_width = ctx.screen_rect().width();
@@ -123,7 +138,6 @@ fn render_menu(
                                 },
                             );
                         });
-                        ui.add_space(5.0);
                     }
                     if let Some(i) = to_remove {
                         player_list.players.remove(i);
@@ -132,14 +146,14 @@ fn render_menu(
                 });
 
             ui.separator();
-            ui.add_space(10.0);
             ui.horizontal(|ui: &mut egui::Ui| {
                 let edit = ui.add_sized(
                     [ui.available_width() - 80.0, 30.0],
                     egui::TextEdit::singleline(&mut *new_player_name).hint_text("Name..."),
                 );
                 if (ui.button(egui::RichText::new("Add").size(18.0)).clicked()
-                    || (edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                    || (edit.lost_focus()
+                        && ui.input(|i: &egui::InputState| i.key_pressed(egui::Key::Enter))))
                     && !new_player_name.is_empty()
                 {
                     player_list.players.push(Player {
@@ -164,6 +178,7 @@ fn render_menu(
                     )
                     .clicked()
                 {
+                    try_init_audio(&mut commands, &engine);
                     next_state.set(AppState::IdleNormal);
                 }
                 ui.add_space(15.0);
@@ -174,11 +189,11 @@ fn render_menu(
                     )
                     .clicked()
                 {
+                    try_init_audio(&mut commands, &engine);
                     next_state.set(AppState::IdleParty);
                 }
                 ui.add_space(20.0);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
-                ui.add_space(10.0);
             });
         });
 }
@@ -251,7 +266,6 @@ fn render_spin_overlay(
                         total * 100.0,
                         equation_str
                     ));
-                    ui.add_space(5.0);
                 }
             });
     }
@@ -262,49 +276,37 @@ fn render_result(
     mut next_state: ResMut<NextState<AppState>>,
     mut player_list: ResMut<PlayerList>,
     winner: Res<Winner>,
+    mut commands: Commands,
+    engine: Option<ResMut<AudioEngine>>,
 ) {
     let ctx = contexts.ctx_mut();
-    let screen_width = ctx.screen_rect().width();
-    let win_width = if screen_width < 600.0 {
-        screen_width * 0.9
-    } else {
-        450.0
-    };
-
     egui::Window::new("Result")
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
-        .default_width(win_width)
+        .default_width(400.0)
         .show(ctx, |ui: &mut egui::Ui| {
             ui.vertical_centered(|ui: &mut egui::Ui| {
-                ui.add_space(10.0);
                 if let Some(player) = &winner.player {
-                    let egui_color = egui::Color32::from_rgb(
+                    let color = egui::Color32::from_rgb(
                         winner.spin_color[0],
                         winner.spin_color[1],
                         winner.spin_color[2],
                     );
                     ui.label(egui::RichText::new("Winner!").size(28.0));
-                    ui.add_space(15.0);
                     ui.label(
                         egui::RichText::new(&player.name)
                             .size(56.0)
                             .strong()
-                            .color(egui_color),
+                            .color(color),
                     );
                 }
                 ui.add_space(40.0);
-
                 if ui
-                    .add_sized(
-                        [ui.available_width() * 0.9, 60.0],
-                        egui::Button::new(
-                            egui::RichText::new("Next Round (Remove Winner)").size(20.0),
-                        ),
-                    )
+                    .button(egui::RichText::new("Next Round").size(22.0))
                     .clicked()
                 {
+                    try_init_audio(&mut commands, &engine);
                     if let Some(w) = &winner.player {
                         if let Some(p) = player_list.players.iter_mut().find(|p| p.name == w.name) {
                             p.is_active = false;
@@ -313,17 +315,13 @@ fn render_result(
                     }
                     next_state.set(AppState::IdleNormal);
                 }
-                ui.add_space(15.0);
                 if ui
-                    .add_sized(
-                        [ui.available_width() * 0.9, 50.0],
-                        egui::Button::new(egui::RichText::new("Back to Menu").size(20.0)),
-                    )
+                    .button(egui::RichText::new("Back to Menu").size(22.0))
                     .clicked()
                 {
+                    try_init_audio(&mut commands, &engine);
                     next_state.set(AppState::Menu);
                 }
-                ui.add_space(10.0);
             });
         });
 }

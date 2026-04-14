@@ -1,4 +1,4 @@
-use crate::audio::AudioEngine;
+use crate::audio::{AudioData, AudioEngine, play_respin, play_tick};
 use crate::config::WheelConfig;
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
@@ -31,7 +31,7 @@ impl Plugin for WheelPlugin {
                         .chain()
                         .run_if(in_state(AppState::SpinningParty)),
                     party_pulse.run_if(in_state(AppState::IdleParty)),
-                    resize_wheel, // THE NEW RESPONSIVE MAGIC
+                    resize_wheel,
                 ),
             )
             .add_systems(OnExit(AppState::Result), cleanup_wheel);
@@ -39,14 +39,12 @@ impl Plugin for WheelPlugin {
 }
 
 #[derive(Component)]
-pub struct ResponsiveContainer; // Marker for the root wheel object
-
+pub struct ResponsiveContainer;
 #[derive(Resource, Default)]
 pub struct CurrentPlayer {
     pub name: String,
     pub color: Color,
 }
-
 #[derive(Resource, Default)]
 pub struct WheelDebugInfo {
     pub equations: Vec<(String, f32, Vec<f32>)>,
@@ -101,7 +99,6 @@ fn build_slice_mesh(angle: f32) -> Mesh {
     mesh
 }
 
-// System that scales the wheel and pointer whenever window size changes
 fn resize_wheel(
     windows: Query<&Window>,
     config: Res<WheelConfig>,
@@ -109,12 +106,8 @@ fn resize_wheel(
 ) {
     let window = windows.single();
     let min_dim = window.width().min(window.height());
-
-    // Scale factor: how much to scale 300.0 radius to fit the screen
     let target_diameter = min_dim * config.wheel_screen_ratio;
-    let base_diameter = WHEEL_RADIUS * 2.0;
-    let scale_factor = target_diameter / base_diameter;
-
+    let scale_factor = target_diameter / (WHEEL_RADIUS * 2.0);
     for mut transform in query.iter_mut() {
         transform.scale = Vec3::splat(scale_factor);
     }
@@ -127,6 +120,7 @@ fn spawn_wheel(
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
     mut debug_info: ResMut<WheelDebugInfo>,
+    _config: Res<WheelConfig>,
 ) {
     let active_players: Vec<_> = player_list
         .players
@@ -137,7 +131,6 @@ fn spawn_wheel(
     if active_players.is_empty() {
         return;
     }
-
     let mut rng = rand::thread_rng();
     let hue_step = 360.0 / active_players.len() as f32;
     let base_hue = rng.gen_range(0.0..360.0);
@@ -146,17 +139,14 @@ fn spawn_wheel(
         .collect();
     use rand::seq::SliceRandom;
     hues.shuffle(&mut rng);
-
     let mut spin_colors = HashMap::new();
     for (i, player) in active_players.iter().enumerate() {
         spin_colors.insert(player.name.clone(), Color::hsl(hues[i], 0.85, 0.6));
     }
-
     let base_prob = 1.0 / active_players.len() as f32;
     let player_total_angle = base_prob * PI * 2.0;
     let mut all_slices = Vec::new();
     debug_info.equations.clear();
-
     for player in &active_players {
         let mut chunks = Vec::new();
         let mut rem = base_prob;
@@ -173,26 +163,7 @@ fn spawn_wheel(
             all_slices.push((player.clone(), chunk_prob * PI * 2.0));
         }
     }
-
-    if active_players.len() > 1 {
-        let mut attempts = 0;
-        loop {
-            all_slices.shuffle(&mut rng);
-            let mut valid = true;
-            for i in 0..all_slices.len() {
-                if all_slices[i].0.name == all_slices[(i + 1) % all_slices.len()].0.name {
-                    valid = false;
-                    break;
-                }
-            }
-            if valid || attempts > 2000 {
-                break;
-            }
-            attempts += 1;
-        }
-    }
-
-    // Root Container for Responsive Scaling
+    all_slices.shuffle(&mut rng);
     let root = commands
         .spawn((
             ResponsiveContainer,
@@ -202,7 +173,6 @@ fn spawn_wheel(
             },
         ))
         .id();
-
     let is_party = *state.get() == AppState::IdleParty;
     let wheel_entity = commands
         .spawn((
@@ -215,7 +185,6 @@ fn spawn_wheel(
             SpatialBundle::default(),
         ))
         .id();
-
     let mut current_angle = 0.0;
     for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
         let color = *spin_colors.get(&player.name).unwrap();
@@ -242,7 +211,6 @@ fn spawn_wheel(
         commands.entity(wheel_entity).add_child(slice_entity);
         current_angle += angle;
     }
-
     let pointer = commands
         .spawn((
             MaterialMesh2dBundle {
@@ -255,7 +223,6 @@ fn spawn_wheel(
             WheelPointer,
         ))
         .id();
-
     commands.entity(root).add_child(wheel_entity);
     commands.entity(root).add_child(pointer);
 }
@@ -271,7 +238,8 @@ fn rotate_wheel(
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
     config: Res<WheelConfig>,
-    audio: Option<Res<AudioEngine>>,
+    audio_data: Res<AudioData>,
+    mut engine: Option<ResMut<AudioEngine>>,
     mut commands: Commands,
 ) {
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
@@ -321,7 +289,7 @@ fn rotate_wheel(
     }
     if wheel.last_slice_idx != current_idx {
         if wheel.last_slice_idx.is_some() {
-            crate::audio::play_tick(&audio, wheel.velocity);
+            play_tick(&audio_data, &mut engine, wheel.velocity);
         }
         wheel.last_slice_idx = current_idx;
     }
@@ -333,7 +301,7 @@ fn rotate_wheel(
         }
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
-            crate::audio::play_respin(&audio);
+            play_respin(&audio_data, &mut engine);
             commands.spawn((
                 Text2dBundle {
                     text: Text::from_section(
@@ -361,7 +329,6 @@ fn party_pulse(
     mut query: Query<(Entity, &mut WheelSlice, &mut Transform, &Mesh2dHandle)>,
     config: Res<WheelConfig>,
     mut debug_info: ResMut<WheelDebugInfo>,
-    mut frame_count: Local<u32>,
 ) {
     let t = time.elapsed_seconds();
     let mut items: Vec<_> = query.iter_mut().collect();
@@ -387,7 +354,9 @@ fn party_pulse(
 
     let mut current_offset = 0.0;
     let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
-    for (i, (_, slice, transform, mesh_handle)) in items.iter_mut().enumerate() {
+
+    for (i, item) in items.iter_mut().enumerate() {
+        let (_, slice, transform, mesh_handle) = item;
         let sum = player_sums[&slice.player.name];
         let actual = (next_angles[i] / sum) * slice.player_total_angle;
         slice.current_angle = actual;
@@ -408,7 +377,6 @@ fn party_pulse(
             *chunks = new_vals.clone();
         }
     }
-    *frame_count += 1;
 }
 
 fn cleanup_wheel(
