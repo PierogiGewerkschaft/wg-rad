@@ -147,13 +147,16 @@ fn render_menu(
 
             ui.separator();
             ui.horizontal(|ui: &mut egui::Ui| {
-                let edit = ui.add_sized(
-                    [ui.available_width() - 80.0, 30.0],
-                    egui::TextEdit::singleline(&mut *new_player_name).hint_text("Name..."),
+                let edit_res = ui.add_sized(
+                    [ui.available_width() - 90.0, 44.0],
+                    egui::TextEdit::singleline(&mut *new_player_name)
+                        .hint_text("Tap to type name..."),
                 );
-                if (ui.button(egui::RichText::new("Add").size(18.0)).clicked()
-                    || (edit.lost_focus()
-                        && ui.input(|i: &egui::InputState| i.key_pressed(egui::Key::Enter))))
+
+                let add_btn = ui.add_sized([80.0, 44.0], egui::Button::new("Add"));
+
+                if (add_btn.clicked()
+                    || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
                     && !new_player_name.is_empty()
                 {
                     player_list.players.push(Player {
@@ -162,6 +165,8 @@ fn render_menu(
                     });
                     new_player_name.clear();
                     state_changed = true;
+
+                    edit_res.request_focus();
                 }
             });
 

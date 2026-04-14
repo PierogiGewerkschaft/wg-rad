@@ -163,7 +163,23 @@ fn spawn_wheel(
             all_slices.push((player.clone(), chunk_prob * PI * 2.0));
         }
     }
-    all_slices.shuffle(&mut rng);
+    if active_players.len() > 1 {
+        let mut attempts = 0;
+        loop {
+            all_slices.shuffle(&mut rng);
+            let mut valid = true;
+            for i in 0..all_slices.len() {
+                if all_slices[i].0.name == all_slices[(i + 1) % all_slices.len()].0.name {
+                    valid = false;
+                    break;
+                }
+            }
+            if valid || attempts > 2000 {
+                break;
+            }
+            attempts += 1;
+        }
+    }
     let root = commands
         .spawn((
             ResponsiveContainer,
