@@ -34,7 +34,8 @@ impl Plugin for WheelPlugin {
                     resize_wheel,
                 ),
             )
-            .add_systems(OnExit(AppState::Result), cleanup_wheel);
+            .add_systems(OnExit(AppState::ResultNormal), cleanup_wheel)
+            .add_systems(OnExit(AppState::ResultParty), cleanup_wheel);
     }
 }
 
@@ -250,6 +251,7 @@ fn rotate_wheel(
     time: Res<Time>,
     mut query: Query<(&mut Transform, &mut WheelState)>,
     slice_query: Query<&WheelSlice>,
+    state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
@@ -298,7 +300,11 @@ fn rotate_wheel(
                     (srgba.green * 255.0) as u8,
                     (srgba.blue * 255.0) as u8,
                 ];
-                next_state.set(AppState::Result);
+                match *state.get() {
+                    AppState::SpinningParty => next_state.set(AppState::ResultParty),
+                    AppState::SpinningNormal => next_state.set(AppState::ResultNormal),
+                    _ => panic!("Weird state in rotate_wheel"),
+                }
             }
             break;
         }

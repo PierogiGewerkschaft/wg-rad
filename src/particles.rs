@@ -7,9 +7,18 @@ pub struct ParticlePlugin;
 
 impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::Result), spawn_particles)
-            .add_systems(Update, update_particles.run_if(in_state(AppState::Result)))
-            .add_systems(OnExit(AppState::Result), cleanup_particles);
+        app.add_systems(OnEnter(AppState::ResultNormal), spawn_particles)
+            .add_systems(OnEnter(AppState::ResultParty), spawn_particles)
+            .add_systems(
+                Update,
+                update_particles.run_if(in_state(AppState::ResultNormal)),
+            )
+            .add_systems(
+                Update,
+                update_particles.run_if(in_state(AppState::ResultParty)),
+            )
+            .add_systems(OnExit(AppState::ResultNormal), cleanup_particles)
+            .add_systems(OnExit(AppState::ResultParty), cleanup_particles);
     }
 }
 

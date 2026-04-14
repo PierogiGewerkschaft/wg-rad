@@ -26,7 +26,14 @@ impl Plugin for UiPlugin {
                         .or_else(in_state(AppState::SpinningParty)),
                 ),
             )
-            .add_systems(Update, render_result.run_if(in_state(AppState::Result)))
+            .add_systems(
+                Update,
+                render_result.run_if(in_state(AppState::ResultNormal)),
+            )
+            .add_systems(
+                Update,
+                render_result.run_if(in_state(AppState::ResultParty)),
+            )
             .add_systems(Update, animate_floating_text);
     }
 }
@@ -279,6 +286,7 @@ fn render_spin_overlay(
 fn render_result(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<AppState>>,
+    state: Res<State<AppState>>,
     mut player_list: ResMut<PlayerList>,
     winner: Res<Winner>,
     mut commands: Commands,
@@ -307,8 +315,15 @@ fn render_result(
                     );
                 }
                 ui.add_space(40.0);
+                let button_text: &str;
+                match *state.get() {
+                    AppState::ResultParty => {
+                        button_text = "Next Round (Remove Winner)";
+                    }
+                    _ => button_text = "Next Round",
+                }
                 if ui
-                    .button(egui::RichText::new("Next Round").size(22.0))
+                    .button(egui::RichText::new(button_text).size(22.0))
                     .clicked()
                 {
                     try_init_audio(&mut commands, &engine);
@@ -318,7 +333,12 @@ fn render_result(
                         }
                         player_list.save();
                     }
-                    next_state.set(AppState::IdleNormal);
+                    match *state.get() {
+                        AppState::ResultParty => {
+                            next_state.set(AppState::IdleParty);
+                        }
+                        _ => next_state.set(AppState::IdleNormal),
+                    }
                 }
                 if ui
                     .button(egui::RichText::new("Back to Menu").size(22.0))

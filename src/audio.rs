@@ -11,7 +11,8 @@ pub struct AudioPlugin;
 impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, setup_audio_data)
-            .add_systems(OnEnter(AppState::Result), play_win_sound);
+            .add_systems(OnEnter(AppState::ResultNormal), play_win_sound)
+            .add_systems(OnEnter(AppState::ResultParty), play_win_sound);
     }
 }
 

@@ -5,8 +5,9 @@ pub enum AppState {
     #[default]
     Menu,
     IdleNormal,
-    SpinningNormal,
     IdleParty,
+    SpinningNormal,
     SpinningParty,
-    Result,
+    ResultNormal,
+    ResultParty,
 }
