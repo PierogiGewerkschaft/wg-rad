@@ -23,14 +23,14 @@ impl Default for WheelConfig {
             initial_velocity_max: 28.0,
             base_friction: 3.5,
             dramatic_finish_threshold: 6.0,
-            dramatic_friction_multiplier: 0.15,
+            dramatic_friction_multiplier: 0.125,
             respin_base_chance_per_sec: 0.015,
             respin_dramatic_chance_multiplier: 4.0,
             respin_boost_min: 15.0,
             respin_boost_max: 25.0,
-            pulse_speed: 1.0,
-            pulse_amplitude: 0.1,
-            wheel_screen_ratio: 0.9, // Fill 90% of the smallest dimension
+            pulse_speed: 2.0,
+            pulse_amplitude: 0.7,
+            wheel_screen_ratio: 0.95, // Fill 95% of the smallest dimension
         }
     }
 }

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::f32::consts::PI;
 
 pub const WHEEL_RADIUS: f32 = 300.0;
-const GAP_ANGLE: f32 = 0.005;
+const GAP_ANGLE: f32 = 0.000;
 const VISUAL_Y_OFFSET: f32 = -30.0;
 
 pub struct WheelPlugin;
@@ -157,9 +157,11 @@ fn spawn_wheel(
             rem -= val;
         }
         chunks.push(rem);
+        let chunk_sum: f32 = chunks.iter().sum();
         debug_info
             .equations
-            .push((player.name.clone(), base_prob, chunks.clone()));
+            .push((player.name.clone(), chunk_sum, chunks.clone()));
+
         for chunk_prob in chunks {
             all_slices.push((player.clone(), chunk_prob * PI * 2.0));
         }
@@ -394,8 +396,9 @@ fn party_pulse(
         current_offset += actual;
     }
 
-    for (name, _, chunks) in debug_info.equations.iter_mut() {
+    for (name, total, chunks) in debug_info.equations.iter_mut() {
         if let Some(new_vals) = live_chunks.get(name) {
+            *total = new_vals.iter().sum();
             *chunks = new_vals.clone();
         }
     }

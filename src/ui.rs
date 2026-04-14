@@ -307,11 +307,11 @@ fn render_spin_overlay(
                 for (name, total, chunks) in &debug_info.equations {
                     let equation_str = chunks
                         .iter()
-                        .map(|c| format!("{:.1}%", c * 100.0))
+                        .map(|c| format!("{:.2}%", c * 100.0))
                         .collect::<Vec<_>>()
                         .join(" + ");
                     ui.label(format!(
-                        "{} ({:.1}%):\n  = {}",
+                        "{} ({:.2}%):\n  = {}",
                         name,
                         total * 100.0,
                         equation_str
