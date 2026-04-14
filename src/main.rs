@@ -16,7 +16,7 @@ fn main() {
         .insert_resource(Msaa::Sample4)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Glücksrad 2026".into(),
+                title: "WG-Rad".into(),
                 present_mode: bevy::window::PresentMode::AutoVsync,
                 fit_canvas_to_parent: true,
                 canvas: Some("#game-canvas".into()),

@@ -1,6 +1,6 @@
 {
-  "name": "Glücksrad",
-  "short_name": "Glücksrad",
+  "name": "WG-Rad",
+  "short_name": "WG-Rad",
   "start_url": "/gluecksrad/",
   "scope": "/gluecksrad/",
   "display": "standalone",

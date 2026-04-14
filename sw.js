@@ -1,4 +1,4 @@
-const CACHE_NAME = "gluecksrad-v1";
+const CACHE_NAME = "gluecksrad-v2";
 const ASSETS = [
   "./",
   "./index.html",

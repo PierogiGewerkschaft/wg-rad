@@ -112,7 +112,7 @@ fn render_menu(
         .show(ctx, |ui: &mut egui::Ui| {
             ui.vertical_centered(|ui: &mut egui::Ui| {
                 ui.add_space(10.0);
-                ui.heading(egui::RichText::new("Glücksrad").size(32.0).strong());
+                ui.heading(egui::RichText::new("WG-Rad").size(32.0).strong());
                 ui.add_space(20.0);
             });
 
