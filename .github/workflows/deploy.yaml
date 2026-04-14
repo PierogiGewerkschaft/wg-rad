@@ -37,13 +37,16 @@ jobs:
         with:
           version: "latest"
 
-      - name: Build with Trunk
-        # Make sure the base path matches your GitHub repo name!
-        # e.g., if your repo is github.com/username/gluecksrad, keep --public-url /gluecksrad/
-        run: trunk build --release --public-url /${{ github.event.repository.name }}/
+      - name: Install wasm-opt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y binaryen
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
+
+      - name: Build with Trunk
+        run: TRUNK_TOOLS_WASM_OPT=wasm-opt trunk build --release --no-hash --public-url /${{ github.event.repository.name }}/
 
       - name: Upload Artifact
         uses: actions/upload-pages-artifact@v3

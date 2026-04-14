@@ -1,0 +1,8 @@
+[build]
+target = "index.html"
+dist = "dist"
+filehash = false
+
+[serve]
+port = 8080
+open = true

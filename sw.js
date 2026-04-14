@@ -1,9 +1,21 @@
-const CACHE_NAME = "gluecksrad";
-// Update this list with any assets your game needs to run offline
-const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.png"];
+const CACHE_NAME = "gluecksrad-v1";
+const ASSETS = [
+  "./",
+  "./index.html",
+  "./manifest.json",
+  "./icon.png",
+  "./gluecksrad.js",
+  "./gluecksrad_bg.wasm",
+  "./assets/font/FiraSans-Bold.ttf",
+];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)));
+  e.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => {
+      return cache.addAll(ASSETS);
+    }),
+  );
+  self.skipWaiting();
 });
 
 self.addEventListener("fetch", (e) => {
