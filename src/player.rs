@@ -91,10 +91,10 @@ impl PlayerList {
         // Try reading from file on PC/Mac
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Ok(json) = std::fs::read_to_string("players.json") {
-                if let Ok(players) = serde_json::from_str(&json) {
-                    return PlayerList { players };
-                }
+            if let Ok(json) = std::fs::read_to_string("players.json")
+                && let Ok(players) = serde_json::from_str(&json)
+            {
+                return PlayerList { players };
             }
             Self::default_players()
         }

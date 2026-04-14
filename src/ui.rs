@@ -135,7 +135,17 @@ fn render_menu(
                             {
                                 state_changed = true;
                             }
-                            ui.label(egui::RichText::new(&player.name).size(20.0));
+
+                            let name_label = ui.add(
+                                egui::Label::new(egui::RichText::new(&player.name).size(20.0))
+                                    .sense(egui::Sense::click()),
+                            );
+
+                            if name_label.clicked() {
+                                player.is_active = !player.is_active;
+                                state_changed = true;
+                            }
+
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui: &mut egui::Ui| {
@@ -154,26 +164,52 @@ fn render_menu(
 
             ui.separator();
             ui.horizontal(|ui: &mut egui::Ui| {
-                let edit_res = ui.add_sized(
-                    [ui.available_width() - 90.0, 44.0],
-                    egui::TextEdit::singleline(&mut *new_player_name)
-                        .hint_text("Tap to type name..."),
-                );
-
-                let add_btn = ui.add_sized([80.0, 44.0], egui::Button::new("Add"));
-
-                if (add_btn.clicked()
-                    || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                    && !new_player_name.is_empty()
+                #[cfg(not(target_arch = "wasm32"))]
                 {
-                    player_list.players.push(Player {
-                        name: new_player_name.clone(),
-                        is_active: true,
-                    });
-                    new_player_name.clear();
-                    state_changed = true;
+                    let edit_res = ui.add_sized(
+                        [ui.available_width() - 90.0, 44.0],
+                        egui::TextEdit::singleline(&mut *new_player_name)
+                            .hint_text("Tap to type name..."),
+                    );
 
-                    edit_res.request_focus();
+                    let add_btn = ui.add_sized([80.0, 44.0], egui::Button::new("Add"));
+
+                    if (add_btn.clicked()
+                        || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                        && !new_player_name.is_empty()
+                    {
+                        player_list.players.push(Player {
+                            name: new_player_name.clone(),
+                            is_active: true,
+                        });
+                        new_player_name.clear();
+                        state_changed = true;
+                        edit_res.request_focus();
+                    }
+                }
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let add_btn = ui.add_sized(
+                        [ui.available_width(), 50.0],
+                        egui::Button::new(egui::RichText::new("➕ Add New Player").size(22.0)),
+                    );
+
+                    if add_btn.clicked() {
+                        if let Some(window) = web_sys::window() {
+                            if let Ok(Some(name)) = window.prompt_with_message("Enter player name:")
+                            {
+                                let trimmed = name.trim();
+                                if !trimmed.is_empty() {
+                                    player_list.players.push(Player {
+                                        name: trimmed.to_string(),
+                                        is_active: true,
+                                    });
+                                    state_changed = true;
+                                }
+                            }
+                        }
+                    }
                 }
             });
 
