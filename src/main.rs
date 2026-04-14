@@ -48,25 +48,29 @@ use bevy_egui::{EguiContexts, egui};
 pub fn configure_egui_fonts(mut contexts: EguiContexts) {
     let mut fonts = egui::FontDefinitions::default();
 
-    // 1. Load a font file. Make sure this path is correct relative to your main.rs
-    // You can use any .ttf or .otf file in your assets folder.
-    let font_data = egui::FontData::from_static(include_bytes!("../assets/font/FiraSans-Bold.ttf"));
+    fonts.font_data.insert(
+        "main_font".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/font/FiraSans-Bold.ttf")),
+    );
 
-    fonts.font_data.insert("my_font".to_owned(), font_data);
+    fonts.font_data.insert(
+        "noto_emoji".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/font/NotoEmoji-Regular.ttf")),
+    );
 
-    // 2. Assign the font to the proportional family (standard UI text)
-    fonts
+    let proportional = fonts
         .families
         .get_mut(&egui::FontFamily::Proportional)
-        .unwrap()
-        .insert(0, "my_font".to_owned());
+        .unwrap();
+    proportional.insert(0, "main_font".to_owned());
+    proportional.insert(1, "noto_emoji".to_owned());
 
-    // 3. Assign it to monospace too, just in case
-    fonts
+    let monospace = fonts
         .families
         .get_mut(&egui::FontFamily::Monospace)
-        .unwrap()
-        .push("my_font".to_owned());
+        .unwrap();
+    monospace.insert(0, "main_font".to_owned());
+    monospace.insert(1, "noto_emoji".to_owned());
 
     contexts.ctx_mut().set_fonts(fonts);
 }
