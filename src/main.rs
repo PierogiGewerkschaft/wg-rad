@@ -1,14 +1,21 @@
+#![allow(unused_imports)]
 mod audio;
 mod config;
 mod particles;
 mod player;
 mod state;
+mod stats;
 mod ui;
 mod wheel;
 
+use crate::{
+    particles::{ParticleEvent, spawn_particles},
+    stats::simulate_wheel_stats,
+};
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
+use bevy_egui::{EguiContexts, egui};
 use state::AppState;
 
 fn main() {
@@ -40,15 +47,13 @@ fn main() {
         .add_event::<ParticleEvent>()
         .add_systems(Update, spawn_particles)
         .add_systems(Startup, (setup_camera, configure_egui_fonts))
+        // .add_systems(Startup, simulate_wheel_stats)
         .run();
 }
 
 fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera2dBundle::default());
 }
-use bevy_egui::{EguiContexts, egui};
-
-use crate::particles::{ParticleEvent, spawn_particles};
 
 pub fn configure_egui_fonts(mut contexts: EguiContexts) {
     let mut fonts = egui::FontDefinitions::default();
