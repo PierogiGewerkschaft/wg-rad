@@ -26,7 +26,8 @@ impl Plugin for ParticlePlugin {
                 update_particles.run_if(in_state(AppState::ResultParty)),
             )
             .add_systems(OnExit(AppState::ResultNormal), cleanup_particles)
-            .add_systems(OnExit(AppState::ResultParty), cleanup_particles);
+            .add_systems(OnExit(AppState::ResultParty), cleanup_particles)
+            .add_systems(OnEnter(AppState::Menu), cleanup_particles);
     }
 }
 
