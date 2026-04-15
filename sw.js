@@ -4,6 +4,7 @@ const ASSETS = [
   "./index.html",
   "./manifest.json",
   "./icon.png",
+  "./favicon.ico",
   "./gluecksrad.js",
   "./gluecksrad_bg.wasm",
   "./assets/font/FiraSans-Bold.ttf",
