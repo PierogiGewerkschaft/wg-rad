@@ -20,16 +20,16 @@ impl Default for WheelConfig {
     fn default() -> Self {
         Self {
             initial_velocity_min: 18.0,
-            initial_velocity_max: 28.0,
+            initial_velocity_max: 22.0,
             base_friction: 3.5,
-            dramatic_finish_threshold: 6.0,
-            dramatic_friction_multiplier: 0.125,
+            dramatic_finish_threshold: 3.0,
+            dramatic_friction_multiplier: 0.1,
             respin_base_chance_per_sec: 0.015,
             respin_dramatic_chance_multiplier: 4.0,
-            respin_boost_min: 15.0,
-            respin_boost_max: 25.0,
-            pulse_speed: 2.0,
-            pulse_amplitude: 0.7,
+            respin_boost_min: 10.0,
+            respin_boost_max: 15.0,
+            pulse_speed: 1.7,
+            pulse_amplitude: 0.6,
             wheel_screen_ratio: 0.95, // Fill 95% of the smallest dimension
         }
     }
