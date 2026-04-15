@@ -377,13 +377,10 @@ fn render_result(
                     );
                 }
                 ui.add_space(40.0);
-                let button_text: &str;
-                match *state.get() {
-                    AppState::ResultParty => {
-                        button_text = "Next Round (Remove Winner)";
-                    }
-                    _ => button_text = "Next Round",
-                }
+                let button_text: &str = match *state.get() {
+                    AppState::ResultParty => "Next Round (Remove Winner)",
+                    _ => "Next Round",
+                };
                 if ui
                     .button(egui::RichText::new(button_text).size(22.0))
                     .clicked()
