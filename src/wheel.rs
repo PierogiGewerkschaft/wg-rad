@@ -258,7 +258,7 @@ fn rotate_wheel(
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
-    config: Res<WheelConfig>,
+    mut config: ResMut<WheelConfig>,
     audio_data: Res<AudioData>,
     mut engine: Option<ResMut<AudioEngine>>,
     mut commands: Commands,
@@ -326,6 +326,7 @@ fn rotate_wheel(
             chance *= config.respin_dramatic_chance_multiplier;
         }
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
+            config.respin_base_chance_per_sec /= 2.0;
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
             play_respin(&audio_data, &mut engine);
             respin_events.send(ParticleEvent);
