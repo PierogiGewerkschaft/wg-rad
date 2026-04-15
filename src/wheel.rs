@@ -35,7 +35,8 @@ impl Plugin for WheelPlugin {
                 ),
             )
             .add_systems(OnExit(AppState::ResultNormal), cleanup_wheel)
-            .add_systems(OnExit(AppState::ResultParty), cleanup_wheel);
+            .add_systems(OnExit(AppState::ResultParty), cleanup_wheel)
+            .add_systems(OnEnter(AppState::Menu), cleanup_wheel);
     }
 }
 

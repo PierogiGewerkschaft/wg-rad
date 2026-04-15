@@ -4,6 +4,7 @@ use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
+use bevy_egui::egui::Id;
 use bevy_egui::{EguiContexts, egui};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
@@ -71,6 +72,7 @@ fn try_init_audio(commands: &mut Commands, engine: &Option<ResMut<AudioEngine>>)
 }
 
 fn handle_idle_input(
+    mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
@@ -79,6 +81,9 @@ fn handle_idle_input(
     mut commands: Commands,
     engine: Option<ResMut<AudioEngine>>,
 ) {
+    if contexts.ctx_mut().wants_pointer_input() || contexts.ctx_mut().is_pointer_over_area() {
+        return;
+    }
     if keyboard.just_pressed(KeyCode::Space)
         || mouse.just_pressed(MouseButton::Left)
         || touches.any_just_pressed()
@@ -139,7 +144,7 @@ fn render_menu(
                             }
 
                             let name_label = ui.add(
-                                egui::Label::new(egui::RichText::new(&player.name).size(20.0))
+                                egui::Label::new(egui::RichText::new(&player.name).size(25.0))
                                     .sense(egui::Sense::click()),
                             );
 
@@ -151,7 +156,8 @@ fn render_menu(
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui: &mut egui::Ui| {
-                                    if ui.button(egui::RichText::new("✕").size(18.0)).clicked() {
+                                    if ui.button(egui::RichText::new("🗑️").size(12.0)).clicked()
+                                    {
                                         to_remove = Some(i);
                                     }
                                 },
@@ -252,11 +258,29 @@ fn render_spin_overlay(
     mut contexts: EguiContexts,
     current_player: Res<CurrentPlayer>,
     state: Res<State<AppState>>,
+    mut next_state: ResMut<NextState<AppState>>,
     debug_settings: Res<DebugSettings>,
     debug_info: Res<WheelDebugInfo>,
     diagnostics: Res<DiagnosticsStore>,
 ) {
     let ctx = contexts.ctx_mut();
+    egui::Area::new(Id::new("back_button_area"))
+        .anchor(egui::Align2::LEFT_TOP, egui::vec2(15.0, 25.0))
+        .show(ctx, |ui| {
+            let back_btn = ui.add_sized(
+                [80.0, 50.0],
+                egui::Button::new(
+                    egui::RichText::new("⬅")
+                        .size(32.0)
+                        .color(egui::Color32::GRAY),
+                )
+                .fill(egui::Color32::from_black_alpha(150)),
+            );
+
+            if back_btn.clicked() {
+                next_state.set(AppState::Menu);
+            }
+        });
     egui::TopBottomPanel::top("spin_tracker")
         .exact_height(100.0)
         .frame(egui::Frame::none().fill(egui::Color32::from_black_alpha(220)))
