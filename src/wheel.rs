@@ -282,7 +282,10 @@ fn rotate_wheel(
         wheel.velocity = 0.0;
     }
     let delta = wheel.velocity * time.delta_seconds();
-    wheel.rotation = (wheel.rotation + delta) % (PI * 2.0);
+    wheel.rotation = (wheel.rotation - delta) % (PI * 2.0);
+    if wheel.rotation < 0.0 {
+        wheel.rotation += PI * 2.0;
+    }
     transform.rotation = Quat::from_rotation_z(wheel.rotation);
 
     let mut local_ptr = (PI / 2.0 - wheel.rotation) % (PI * 2.0);
