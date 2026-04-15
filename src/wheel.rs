@@ -30,7 +30,6 @@ impl Plugin for WheelPlugin {
                     (party_pulse, rotate_wheel)
                         .chain()
                         .run_if(in_state(AppState::SpinningParty)),
-                    party_pulse.run_if(in_state(AppState::IdleParty)),
                     resize_wheel,
                 ),
             )
