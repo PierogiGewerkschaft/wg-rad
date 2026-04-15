@@ -1,5 +1,6 @@
 use crate::audio::{AudioData, AudioEngine, play_respin, play_tick};
 use crate::config::WheelConfig;
+use crate::particles::ParticleEvent;
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
 use bevy::prelude::*;
@@ -260,6 +261,7 @@ fn rotate_wheel(
     audio_data: Res<AudioData>,
     mut engine: Option<ResMut<AudioEngine>>,
     mut commands: Commands,
+    mut respin_events: EventWriter<ParticleEvent>,
 ) {
     let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
         return;
@@ -325,6 +327,7 @@ fn rotate_wheel(
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
             play_respin(&audio_data, &mut engine);
+            respin_events.send(ParticleEvent);
             commands.spawn((
                 Text2dBundle {
                     text: Text::from_section(

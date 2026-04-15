@@ -37,6 +37,8 @@ fn main() {
             ui::UiPlugin,
             wheel::WheelPlugin,
         ))
+        .add_event::<ParticleEvent>()
+        .add_systems(Update, spawn_particles)
         .add_systems(Startup, (setup_camera, configure_egui_fonts))
         .run();
 }
@@ -45,6 +47,8 @@ fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera2dBundle::default());
 }
 use bevy_egui::{EguiContexts, egui};
+
+use crate::particles::{ParticleEvent, spawn_particles};
 
 pub fn configure_egui_fonts(mut contexts: EguiContexts) {
     let mut fonts = egui::FontDefinitions::default();
