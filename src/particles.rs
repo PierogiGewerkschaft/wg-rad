@@ -38,28 +38,29 @@ pub struct ParticleEvent;
 struct Particle {
     velocity: Vec2,
     rotation_speed: f32,
+    flip_speed: f32,
 }
 
-pub fn spawn_particles(
-    mut events: EventReader<ParticleEvent>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
+pub fn spawn_particles(mut events: EventReader<ParticleEvent>, mut commands: Commands) {
     for _ in events.read() {
         let mut rng = rand::thread_rng();
-        let mesh = meshes.add(RegularPolygon::new(12.0, 4));
 
-        for _ in 0..200 {
+        for _ in 0..400 {
             let color = Color::hsl(rng.gen_range(0.0..360.0), 1.0, 0.6);
+            let confetti_width = rng.gen_range(6.0..14.0);
+            let confetti_height = rng.gen_range(18.0..36.0);
             commands.spawn((
                 Particle {
-                    velocity: Vec2::new(rng.gen_range(-300.0..300.0), rng.gen_range(300.0..1700.0)),
+                    velocity: Vec2::new(rng.gen_range(-400.0..400.0), rng.gen_range(800.0..2500.0)),
                     rotation_speed: rng.gen_range(-15.0..15.0),
+                    flip_speed: rng.gen_range(1.5..8.0),
                 },
-                MaterialMesh2dBundle {
-                    mesh: mesh.clone().into(),
-                    material: materials.add(color),
+                SpriteBundle {
+                    sprite: Sprite {
+                        color,
+                        custom_size: Some(Vec2::new(confetti_width, confetti_height)),
+                        ..default()
+                    },
                     transform: Transform::from_xyz(0.0, -350.0, 20.0),
                     ..default()
                 },
@@ -69,11 +70,24 @@ pub fn spawn_particles(
 }
 
 fn update_particles(time: Res<Time>, mut query: Query<(&mut Transform, &mut Particle)>) {
+    let delta = time.delta_seconds();
+
+    let gravity = 600.0;
+    let drag_x = 0.25;
+
     for (mut tf, mut p) in query.iter_mut() {
-        tf.translation.x += p.velocity.x * time.delta_seconds();
-        tf.translation.y += p.velocity.y * time.delta_seconds();
-        tf.rotate_z(p.rotation_speed * time.delta_seconds());
-        p.velocity.y -= 1500.0 * time.delta_seconds();
+        tf.scale.x = (time.elapsed_seconds() * p.flip_speed).sin();
+
+        let drag_y = if p.velocity.y > 0.0 { 0.25 } else { 1.5 };
+
+        p.velocity.x -= p.velocity.x * drag_x * delta;
+        p.velocity.y -= p.velocity.y * drag_y * delta;
+
+        p.velocity.y -= gravity * delta;
+
+        tf.translation.x += p.velocity.x * delta;
+        tf.translation.y += p.velocity.y * delta;
+        tf.rotate_z(p.rotation_speed * delta);
     }
 }
 
