@@ -45,13 +45,13 @@ pub fn spawn_particles(mut events: EventReader<ParticleEvent>, mut commands: Com
     for _ in events.read() {
         let mut rng = rand::thread_rng();
 
-        for _ in 0..400 {
+        for _ in 0..300 {
             let color = Color::hsl(rng.gen_range(0.0..360.0), 1.0, 0.6);
             let confetti_width = rng.gen_range(6.0..14.0);
             let confetti_height = rng.gen_range(18.0..36.0);
             commands.spawn((
                 Particle {
-                    velocity: Vec2::new(rng.gen_range(-400.0..400.0), rng.gen_range(800.0..2500.0)),
+                    velocity: Vec2::new(rng.gen_range(-300.0..300.0), rng.gen_range(800.0..2500.0)),
                     rotation_speed: rng.gen_range(-15.0..15.0),
                     flip_speed: rng.gen_range(1.5..8.0),
                 },
