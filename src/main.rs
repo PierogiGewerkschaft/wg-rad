@@ -37,6 +37,7 @@ fn main() {
         .init_state::<AppState>()
         .init_resource::<config::WheelConfig>()
         .init_resource::<config::AudioConfig>()
+        .init_resource::<config::AppConfig>()
         .add_plugins((
             player::PlayerPlugin,
             audio::AudioPlugin,

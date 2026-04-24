@@ -63,3 +63,15 @@ impl Default for AudioConfig {
         }
     }
 }
+#[derive(Resource)]
+pub struct AppConfig {
+    pub version_text: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            version_text: "v0.1.4".to_string(),
+        }
+    }
+}

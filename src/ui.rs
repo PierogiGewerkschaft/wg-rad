@@ -1,4 +1,5 @@
 use crate::audio::AudioEngine;
+use crate::config::AppConfig;
 use crate::player::{DebugSettings, Player, PlayerList, Winner};
 use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo};
@@ -35,7 +36,8 @@ impl Plugin for UiPlugin {
                 Update,
                 render_result.run_if(in_state(AppState::ResultParty)),
             )
-            .add_systems(Update, animate_floating_text);
+            .add_systems(Update, animate_floating_text)
+            .add_systems(Update, render_version_overlay);
     }
 }
 
@@ -407,5 +409,18 @@ fn render_result(
                     next_state.set(AppState::Menu);
                 }
             });
+        });
+}
+fn render_version_overlay(mut contexts: EguiContexts, app_config: Res<AppConfig>) {
+    let ctx = contexts.ctx_mut();
+
+    egui::Area::new(Id::new("version_overlay_area"))
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-5.0, -5.0))
+        .show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new(&app_config.version_text)
+                    .size(12.0)
+                    .color(egui::Color32::from_gray(150)),
+            );
         });
 }
