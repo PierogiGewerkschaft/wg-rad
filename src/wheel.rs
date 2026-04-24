@@ -308,7 +308,10 @@ fn rotate_wheel(
                     (srgba.blue * 255.0) as u8,
                 ];
                 match *state.get() {
-                    AppState::SpinningParty => next_state.set(AppState::ResultParty),
+                    AppState::SpinningParty => {
+                        respin_events.send(ParticleEvent);
+                        next_state.set(AppState::ResultParty)
+                    }
                     AppState::SpinningNormal => next_state.set(AppState::ResultNormal),
                     _ => panic!("Weird state in rotate_wheel"),
                 }
