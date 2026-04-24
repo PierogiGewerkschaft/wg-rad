@@ -149,40 +149,73 @@ fn spawn_wheel(
     let player_total_angle = base_prob * PI * 2.0;
     let mut all_slices = Vec::new();
     debug_info.equations.clear();
+    let num_players = active_players.len() as f32;
+    let max_chunk_prob = (0.15 / num_players.sqrt()).clamp(0.04, 0.12);
+    let min_chunk_prob = 0.02;
+
     for player in &active_players {
         let mut chunks = Vec::new();
         let mut rem = base_prob;
-        for i in 0..3 {
-            let val = rng.gen_range(0.035..(rem - (3 - i) as f32 * 0.035).max(0.036));
+
+        while rem > 0.0 {
+            if rem <= max_chunk_prob * 1.25 {
+                if rem > max_chunk_prob {
+                    chunks.extend([rem / 2.0, rem / 2.0]);
+                } else {
+                    chunks.push(rem);
+                }
+                break;
+            }
+
+            let upper_bound = max_chunk_prob.min(rem - min_chunk_prob);
+            let safe_upper = upper_bound.max(min_chunk_prob + f32::EPSILON);
+
+            let val = rng.gen_range(min_chunk_prob..safe_upper);
             chunks.push(val);
             rem -= val;
         }
-        chunks.push(rem);
+
         let chunk_sum: f32 = chunks.iter().sum();
         debug_info
             .equations
             .push((player.name.clone(), chunk_sum, chunks.clone()));
 
-        for chunk_prob in chunks {
-            all_slices.push((player.clone(), chunk_prob * PI * 2.0));
-        }
+        all_slices.extend(
+            chunks
+                .into_iter()
+                .map(|prob| (player.clone(), prob * std::f32::consts::PI * 2.0)),
+        );
     }
     if active_players.len() > 1 {
-        let mut attempts = 0;
-        loop {
-            all_slices.shuffle(&mut rng);
-            let mut valid = true;
-            for i in 0..all_slices.len() {
-                if all_slices[i].0.name == all_slices[(i + 1) % all_slices.len()].0.name {
-                    valid = false;
-                    break;
-                }
-            }
-            if valid || attempts > 2000 {
-                break;
-            }
-            attempts += 1;
+        let mut rng = rand::thread_rng();
+        let mut player_groups: HashMap<String, Vec<_>> = HashMap::new();
+
+        for slice in std::mem::take(&mut all_slices) {
+            player_groups
+                .entry(slice.0.name.clone())
+                .or_default()
+                .push(slice);
         }
+
+        let mut positioned_slices: Vec<_> = player_groups
+            .into_values()
+            .flat_map(|slices| {
+                let stride = 1.0 / slices.len() as f32;
+                let offset: f32 = rng.gen_range(0.0..stride);
+
+                slices
+                    .into_iter()
+                    .enumerate()
+                    .map(move |(i, slice)| (offset + (i as f32) * stride, slice))
+            })
+            .collect();
+
+        positioned_slices.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        all_slices = positioned_slices
+            .into_iter()
+            .map(|(_, slice)| slice)
+            .collect();
     }
     let root = commands
         .spawn((
