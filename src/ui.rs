@@ -110,79 +110,148 @@ fn render_menu(
     engine: Option<ResMut<AudioEngine>>,
 ) {
     let ctx = contexts.ctx_mut();
+
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_rounding = egui::Rounding::same(16.0);
+    visuals.widgets.noninteractive.bg_fill = egui::Color32::from_rgb(25, 25, 28);
+    visuals.selection.bg_fill = egui::Color32::from_rgb(90, 130, 240);
+
+    visuals.window_shadow.blur = 24.0;
+    visuals.window_shadow.offset = egui::vec2(0.0, 8.0);
+
+    ctx.set_visuals(visuals);
+
     let screen_width = ctx.screen_rect().width();
-    let win_width = if screen_width < 600.0 {
-        screen_width * 0.9
+    let screen_height = ctx.screen_rect().height();
+
+    let win_width = if screen_width < 500.0 {
+        screen_width * 0.92
     } else {
-        400.0
+        420.0
     };
 
+    let window_frame = egui::Frame::window(&ctx.style())
+        .inner_margin(egui::Margin::same(24.0))
+        .rounding(16.0)
+        .fill(egui::Color32::from_rgb(32, 32, 36));
+
     let mut state_changed = false;
+
     egui::Window::new("Configuration")
+        .title_bar(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
+        .frame(window_frame)
         .min_width(win_width)
         .max_width(win_width)
         .show(ctx, |ui: &mut egui::Ui| {
             ui.set_max_width(win_width);
-            ui.vertical_centered(|ui: &mut egui::Ui| {
+
+            ui.vertical_centered(|ui| {
                 ui.add_space(10.0);
-                ui.heading(egui::RichText::new("WG-Rad").size(32.0).strong());
-                ui.add_space(20.0);
+                ui.heading(
+                    egui::RichText::new("WG-Rad")
+                        .size(36.0)
+                        .strong()
+                        .color(egui::Color32::from_rgb(240, 240, 245)),
+                );
+                ui.label(
+                    egui::RichText::new("Configure Players & Modes")
+                        .size(14.0)
+                        .color(egui::Color32::GRAY),
+                );
+                ui.add_space(24.0);
             });
 
-            egui::ScrollArea::vertical()
-                .max_height(300.0)
-                .show(ui, |ui: &mut egui::Ui| {
-                    let mut to_remove = None;
-                    for (i, player) in player_list.players.iter_mut().enumerate() {
-                        ui.horizontal(|ui: &mut egui::Ui| {
-                            if ui
-                                .add(egui::Checkbox::new(&mut player.is_active, ""))
-                                .changed()
-                            {
-                                state_changed = true;
-                            }
+            let list_frame = egui::Frame::none()
+                .fill(egui::Color32::from_rgb(20, 20, 24))
+                .rounding(12.0)
+                .inner_margin(16.0);
 
-                            let name_label = ui.add(
-                                egui::Label::new(egui::RichText::new(&player.name).size(25.0))
+            list_frame.show(ui, |ui| {
+                let scroll_height = (screen_height * 0.4).clamp(200.0, 400.0);
+                egui::ScrollArea::vertical()
+                    .max_height(scroll_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let mut to_remove = None;
+                        for (i, player) in player_list.players.iter_mut().enumerate() {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(egui::Checkbox::new(&mut player.is_active, ""))
+                                    .changed()
+                                {
+                                    state_changed = true;
+                                }
+
+                                let text_color = if player.is_active {
+                                    egui::Color32::WHITE
+                                } else {
+                                    egui::Color32::DARK_GRAY
+                                };
+
+                                let name_label = ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&player.name)
+                                            .size(28.0) // Increased for legibility
+                                            .color(text_color),
+                                    )
                                     .sense(egui::Sense::click()),
-                            );
+                                );
 
-                            if name_label.clicked() {
-                                player.is_active = !player.is_active;
-                                state_changed = true;
-                            }
+                                if name_label.clicked() {
+                                    player.is_active = !player.is_active;
+                                    state_changed = true;
+                                }
 
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui: &mut egui::Ui| {
-                                    if ui.button(egui::RichText::new("🗑️").size(12.0)).clicked()
-                                    {
-                                        to_remove = Some(i);
-                                    }
-                                },
-                            );
-                        });
-                    }
-                    if let Some(i) = to_remove {
-                        player_list.players.remove(i);
-                        state_changed = true;
-                    }
-                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let delete_btn = ui.add(
+                                            egui::Button::new(
+                                                egui::RichText::new("🗑")
+                                                    .size(28.0)
+                                                    .color(egui::Color32::from_rgb(255, 100, 100)),
+                                            )
+                                            .fill(egui::Color32::TRANSPARENT)
+                                            .frame(false),
+                                        );
+                                        if delete_btn.clicked() {
+                                            to_remove = Some(i);
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(8.0);
+                            ui.separator();
+                        }
+                        if let Some(i) = to_remove {
+                            player_list.players.remove(i);
+                            state_changed = true;
+                        }
+                    });
+            });
 
-            ui.separator();
-            ui.horizontal(|ui: &mut egui::Ui| {
+            ui.add_space(16.0);
+
+            ui.horizontal(|ui| {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     let edit_res = ui.add_sized(
-                        [ui.available_width() - 90.0, 44.0],
+                        [ui.available_width() - 95.0, 48.0],
                         egui::TextEdit::singleline(&mut *new_player_name)
-                            .hint_text("Tap to type name..."),
+                            .hint_text("Tap to type name...")
+                            .margin(egui::vec2(12.0, 12.0)),
                     );
 
-                    let add_btn = ui.add_sized([80.0, 44.0], egui::Button::new("Add"));
+                    let add_btn = ui.add_sized(
+                        [85.0, 48.0],
+                        egui::Button::new(egui::RichText::new("Add").size(20.0).strong())
+                            .fill(egui::Color32::from_rgb(60, 60, 65))
+                            .rounding(8.0),
+                    );
 
                     if (add_btn.clicked()
                         || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
@@ -201,8 +270,12 @@ fn render_menu(
                 #[cfg(target_arch = "wasm32")]
                 {
                     let add_btn = ui.add_sized(
-                        [ui.available_width(), 50.0],
-                        egui::Button::new(egui::RichText::new("➕ Add New Player").size(22.0)),
+                        [ui.available_width(), 60.0],
+                        egui::Button::new(
+                            egui::RichText::new("➕ Add New Player").size(26.0).strong(),
+                        )
+                        .fill(egui::Color32::from_rgb(50, 50, 55))
+                        .rounding(8.0),
                     );
 
                     if add_btn.clicked() {
@@ -227,30 +300,48 @@ fn render_menu(
                 player_list.save();
             }
 
-            ui.add_space(20.0);
-            ui.vertical_centered(|ui: &mut egui::Ui| {
+            ui.add_space(30.0);
+
+            ui.vertical_centered(|ui| {
+                let normal_btn = egui::Button::new(
+                    egui::RichText::new("🎡 Normal Spin")
+                        .size(28.0)
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                )
+                .fill(egui::Color32::from_rgb(41, 128, 185))
+                .rounding(12.0);
+
                 if ui
-                    .add_sized(
-                        [ui.available_width() * 0.8, 50.0],
-                        egui::Button::new(egui::RichText::new("🎡 Normal Spin").size(22.0)),
-                    )
+                    .add_sized([ui.available_width() * 0.9, 64.0], normal_btn)
                     .clicked()
                 {
                     try_init_audio(&mut commands, &engine);
                     next_state.set(AppState::IdleNormal);
                 }
-                ui.add_space(15.0);
+
+                ui.add_space(16.0);
+
+                let party_btn = egui::Button::new(
+                    egui::RichText::new("🎉 Party Mode")
+                        .size(28.0)
+                        .strong()
+                        .color(egui::Color32::WHITE),
+                )
+                .fill(egui::Color32::from_rgb(142, 68, 173))
+                .rounding(12.0);
+
                 if ui
-                    .add_sized(
-                        [ui.available_width() * 0.8, 50.0],
-                        egui::Button::new(egui::RichText::new("🎉 Party Mode").size(22.0)),
-                    )
+                    .add_sized([ui.available_width() * 0.9, 64.0], party_btn)
                     .clicked()
                 {
                     try_init_audio(&mut commands, &engine);
                     next_state.set(AppState::IdleParty);
                 }
-                ui.add_space(20.0);
+
+                ui.add_space(30.0);
+
+                ui.visuals_mut().override_text_color = Some(egui::Color32::GRAY);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
             });
         });
