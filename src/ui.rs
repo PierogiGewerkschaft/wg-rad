@@ -300,7 +300,7 @@ fn render_menu(
                 player_list.save();
             }
 
-            ui.add_space(30.0);
+            ui.add_space(16.0);
 
             ui.vertical_centered(|ui| {
                 let normal_btn = egui::Button::new(
@@ -339,7 +339,7 @@ fn render_menu(
                     next_state.set(AppState::IdleParty);
                 }
 
-                ui.add_space(30.0);
+                ui.add_space(16.0);
 
                 ui.visuals_mut().override_text_color = Some(egui::Color32::GRAY);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
