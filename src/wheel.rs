@@ -3,6 +3,7 @@ use crate::config::WheelConfig;
 use crate::particles::ParticleEvent;
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
+use crate::ui::TOP_PANEL_HEIGHT;
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
@@ -107,11 +108,14 @@ fn resize_wheel(
     mut query: Query<&mut Transform, With<ResponsiveContainer>>,
 ) {
     let window = windows.single();
-    let min_dim = window.width().min(window.height());
+    let available_height = window.height() - TOP_PANEL_HEIGHT;
+    let min_dim = window.width().min(available_height);
     let target_diameter = min_dim * config.wheel_screen_ratio;
     let scale_factor = target_diameter / (WHEEL_RADIUS * 2.0);
+    let center_y = -(TOP_PANEL_HEIGHT / 2.0);
     for mut transform in query.iter_mut() {
         transform.scale = Vec3::splat(scale_factor);
+        transform.translation.y = center_y;
     }
 }
 

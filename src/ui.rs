@@ -9,6 +9,8 @@ use bevy_egui::egui::Id;
 use bevy_egui::{EguiContexts, egui};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
+pub const TOP_PANEL_HEIGHT: f32 = 100.0;
+
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -138,6 +140,8 @@ fn render_menu(
 
     let mut state_changed = false;
 
+    let max_win_height = screen_height * 0.92;
+
     egui::Window::new("Configuration")
         .title_bar(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
@@ -146,6 +150,7 @@ fn render_menu(
         .frame(window_frame)
         .min_width(win_width)
         .max_width(win_width)
+        .max_height(max_win_height)
         .show(ctx, |ui: &mut egui::Ui| {
             ui.set_max_width(win_width);
 
@@ -167,8 +172,7 @@ fn render_menu(
                 .inner_margin(8.0); // Reduced margin
 
             list_frame.show(ui, |ui| {
-                // Allows list to take up to 45% of screen height to fit more players
-                let scroll_height = (screen_height * 0.45).clamp(150.0, 350.0);
+                let scroll_height = (screen_height * 0.55).clamp(150.0, 600.0);
                 egui::ScrollArea::vertical()
                     .max_height(scroll_height)
                     .auto_shrink([false, false])
@@ -312,7 +316,7 @@ fn render_menu(
                 player_list.save();
             }
 
-            ui.add_space(16.0);
+            ui.add_space(12.0);
 
             // Action Buttons
             ui.vertical_centered(|ui| {
@@ -388,7 +392,7 @@ fn render_spin_overlay(
             }
         });
     egui::TopBottomPanel::top("spin_tracker")
-        .exact_height(100.0)
+        .exact_height(TOP_PANEL_HEIGHT)
         .frame(egui::Frame::none().fill(egui::Color32::from_black_alpha(220)))
         .show(ctx, |ui: &mut egui::Ui| {
             ui.vertical_centered(|ui: &mut egui::Ui| {
