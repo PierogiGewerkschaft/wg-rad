@@ -8,10 +8,7 @@ mod stats;
 mod ui;
 mod wheel;
 
-use crate::{
-    particles::{ParticleEvent, spawn_particles},
-    stats::simulate_wheel_stats,
-};
+use crate::{particles::ParticleEvent, stats::simulate_wheel_stats};
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
@@ -46,7 +43,6 @@ fn main() {
             wheel::WheelPlugin,
         ))
         .add_event::<ParticleEvent>()
-        .add_systems(Update, spawn_particles)
         .add_systems(Startup, (setup_camera, configure_egui_fonts))
         // .add_systems(Startup, simulate_wheel_stats)
         .run();

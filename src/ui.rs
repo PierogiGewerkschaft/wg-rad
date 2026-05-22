@@ -519,7 +519,7 @@ fn render_version_overlay(mut contexts: EguiContexts, app_config: Res<AppConfig>
     let ctx = contexts.ctx_mut();
 
     egui::Area::new(Id::new("version_overlay_area"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-5.0, -5.0))
+        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-7.50, -5.0))
         .show(ctx, |ui| {
             ui.label(
                 egui::RichText::new(&app_config.version_text)

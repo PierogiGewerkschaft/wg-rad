@@ -7,27 +7,18 @@ pub struct ParticlePlugin;
 
 impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(AppState::ResultNormal), spawn_particles)
-            .add_systems(OnEnter(AppState::ResultParty), spawn_particles)
-            .add_systems(
-                Update,
-                update_particles.run_if(in_state(AppState::SpinningNormal)),
-            )
-            .add_systems(
-                Update,
-                update_particles.run_if(in_state(AppState::SpinningParty)),
-            )
-            .add_systems(
-                Update,
-                update_particles.run_if(in_state(AppState::ResultNormal)),
-            )
-            .add_systems(
-                Update,
-                update_particles.run_if(in_state(AppState::ResultParty)),
-            )
-            .add_systems(OnExit(AppState::ResultNormal), cleanup_particles)
-            .add_systems(OnExit(AppState::ResultParty), cleanup_particles)
-            .add_systems(OnEnter(AppState::Menu), cleanup_particles);
+        app.add_systems(
+            Update,
+            (spawn_particles, update_particles).run_if(
+                in_state(AppState::SpinningNormal)
+                    .or_else(in_state(AppState::SpinningParty))
+                    .or_else(in_state(AppState::ResultNormal))
+                    .or_else(in_state(AppState::ResultParty)),
+            ),
+        )
+        .add_systems(OnExit(AppState::ResultNormal), cleanup_particles)
+        .add_systems(OnExit(AppState::ResultParty), cleanup_particles)
+        .add_systems(OnEnter(AppState::Menu), cleanup_particles);
     }
 }
 
@@ -41,11 +32,11 @@ struct Particle {
     flip_speed: f32,
 }
 
-pub fn spawn_particles(mut events: EventReader<ParticleEvent>, mut commands: Commands) {
+fn spawn_particles(mut events: EventReader<ParticleEvent>, mut commands: Commands) {
     for _ in events.read() {
         let mut rng = rand::thread_rng();
 
-        for _ in 0..300 {
+        for _ in 0..450 {
             let color = Color::hsl(rng.gen_range(0.0..360.0), 1.0, 0.6);
             let confetti_width = rng.gen_range(6.0..14.0);
             let confetti_height = rng.gen_range(18.0..36.0);
