@@ -140,7 +140,7 @@ fn render_menu(
 
     let mut state_changed = false;
 
-    let max_win_height = screen_height * 0.92;
+    let max_win_height = screen_height;
 
     egui::Window::new("Configuration")
         .title_bar(false)
