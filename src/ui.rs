@@ -172,7 +172,7 @@ fn render_menu(
                 .inner_margin(8.0); // Reduced margin
 
             list_frame.show(ui, |ui| {
-                let scroll_height = (screen_height * 0.55).clamp(150.0, 600.0);
+                let scroll_height = (screen_height * 0.45).clamp(150.0, 350.0);
                 egui::ScrollArea::vertical()
                     .max_height(scroll_height)
                     .auto_shrink([false, false])
