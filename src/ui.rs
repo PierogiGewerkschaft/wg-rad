@@ -8,6 +8,8 @@ use bevy::prelude::*;
 use bevy_egui::egui::Id;
 use bevy_egui::{EguiContexts, egui};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
+#[cfg(target_arch = "wasm32")]
+use js_sys;
 
 pub const TOP_PANEL_HEIGHT: f32 = 100.0;
 
@@ -360,6 +362,25 @@ fn render_menu(
 
                 ui.visuals_mut().override_text_color = Some(egui::Color32::GRAY);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
+
+                #[cfg(target_arch = "wasm32")]
+                {
+                    ui.add_space(8.0);
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("🔄 Force Update").size(14.0).color(egui::Color32::GRAY),
+                            )
+                            .fill(egui::Color32::TRANSPARENT)
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        let _ = js_sys::eval(
+                            "caches.keys().then(k => Promise.all(k.map(c => caches.delete(c)))).then(() => location.reload())"
+                        );
+                    }
+                }
             });
         });
 }
