@@ -75,6 +75,21 @@
             });
         });
       }
+
+      (async function requestWakeLock() {
+        if ("wakeLock" in navigator) {
+          try {
+            let wakeLock = await navigator.wakeLock.request("screen");
+            document.addEventListener("visibilitychange", async () => {
+              if (document.visibilityState === "visible") {
+                wakeLock = await navigator.wakeLock.request("screen");
+              }
+            });
+          } catch (e) {
+            console.log("Wake Lock failed:", e);
+          }
+        }
+      })();
     </script>
   </body>
 </html>
