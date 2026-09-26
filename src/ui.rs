@@ -1,6 +1,6 @@
 use crate::audio::AudioEngine;
 use crate::config::AppConfig;
-use crate::player::{DebugSettings, Player, PlayerList, Winner};
+use crate::player::{DebugSettings, Player, PlayerList, RoundAction, Winner, round_action};
 use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -20,17 +20,18 @@ impl Plugin for UiPlugin {
         app.add_systems(Update, render_menu.run_if(in_state(AppState::Menu)))
             .add_systems(
                 Update,
-                handle_idle_input
-                    .run_if(in_state(AppState::IdleNormal).or_else(in_state(AppState::IdleParty))),
-            )
-            .add_systems(
-                Update,
-                render_spin_overlay.run_if(
-                    in_state(AppState::IdleNormal)
-                        .or_else(in_state(AppState::SpinningNormal))
-                        .or_else(in_state(AppState::IdleParty))
-                        .or_else(in_state(AppState::SpinningParty)),
-                ),
+                (
+                    handle_idle_input.run_if(
+                        in_state(AppState::IdleNormal).or_else(in_state(AppState::IdleParty)),
+                    ),
+                    render_spin_overlay.run_if(
+                        in_state(AppState::IdleNormal)
+                            .or_else(in_state(AppState::SpinningNormal))
+                            .or_else(in_state(AppState::IdleParty))
+                            .or_else(in_state(AppState::SpinningParty)),
+                    ),
+                )
+                    .chain(),
             )
             .add_systems(
                 Update,
@@ -69,6 +70,14 @@ fn animate_floating_text(
     }
 }
 
+fn active_player_count(player_list: &PlayerList) -> usize {
+    player_list
+        .players
+        .iter()
+        .filter(|player| player.is_active)
+        .count()
+}
+
 fn try_init_audio(commands: &mut Commands, engine: &Option<ResMut<AudioEngine>>) {
     if engine.is_none()
         && let Ok(manager) = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
@@ -83,10 +92,15 @@ fn handle_idle_input(
     mouse: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
     state: Res<State<AppState>>,
+    player_list: Res<PlayerList>,
     mut next_state: ResMut<NextState<AppState>>,
     mut commands: Commands,
     engine: Option<ResMut<AudioEngine>>,
 ) {
+    // 0 players has no wheel, and 1 player is awarded on entering idle.
+    if active_player_count(&player_list) < 2 {
+        return;
+    }
     if contexts.ctx_mut().wants_pointer_input() || contexts.ctx_mut().is_pointer_over_area() {
         return;
     }
@@ -322,40 +336,52 @@ fn render_menu(
 
             // Action Buttons
             ui.vertical_centered(|ui| {
-                let normal_btn = egui::Button::new(
-                    egui::RichText::new("🎡 Normal Spin")
-                        .size(24.0)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(egui::Color32::from_rgb(41, 128, 185))
-                .rounding(8.0);
+                let can_start = active_player_count(&player_list) > 0;
+                ui.add_enabled_ui(can_start, |ui| {
+                    let normal_btn = egui::Button::new(
+                        egui::RichText::new("🎡 Normal Spin")
+                            .size(24.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(41, 128, 185))
+                    .rounding(8.0);
 
-                if ui
-                    .add_sized([ui.available_width() * 0.95, 50.0], normal_btn)
-                    .clicked()
-                {
-                    try_init_audio(&mut commands, &engine);
-                    next_state.set(AppState::IdleNormal);
-                }
+                    if ui
+                        .add_sized([ui.available_width() * 0.95, 50.0], normal_btn)
+                        .clicked()
+                    {
+                        try_init_audio(&mut commands, &engine);
+                        next_state.set(AppState::IdleNormal);
+                    }
 
-                ui.add_space(10.0);
+                    ui.add_space(10.0);
 
-                let party_btn = egui::Button::new(
-                    egui::RichText::new("🎉 Party Mode")
-                        .size(24.0)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(egui::Color32::from_rgb(142, 68, 173))
-                .rounding(8.0);
+                    let party_btn = egui::Button::new(
+                        egui::RichText::new("🎉 Party Mode")
+                            .size(24.0)
+                            .strong()
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(142, 68, 173))
+                    .rounding(8.0);
 
-                if ui
-                    .add_sized([ui.available_width() * 0.95, 50.0], party_btn)
-                    .clicked()
-                {
-                    try_init_audio(&mut commands, &engine);
-                    next_state.set(AppState::IdleParty);
+                    if ui
+                        .add_sized([ui.available_width() * 0.95, 50.0], party_btn)
+                        .clicked()
+                    {
+                        try_init_audio(&mut commands, &engine);
+                        next_state.set(AppState::IdleParty);
+                    }
+                });
+
+                if !can_start {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new("Select a player to start")
+                            .size(16.0)
+                            .color(egui::Color32::LIGHT_GRAY),
+                    );
                 }
 
                 ui.add_space(12.0);
@@ -388,6 +414,7 @@ fn render_menu(
 fn render_spin_overlay(
     mut contexts: EguiContexts,
     current_player: Res<CurrentPlayer>,
+    player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     debug_settings: Res<DebugSettings>,
@@ -419,12 +446,29 @@ fn render_spin_overlay(
             ui.vertical_centered(|ui: &mut egui::Ui| {
                 ui.add_space(25.0);
                 if *state.get() == AppState::IdleNormal || *state.get() == AppState::IdleParty {
-                    ui.label(
-                        egui::RichText::new("TAP to Spin!")
-                            .size(36.0)
-                            .strong()
-                            .color(egui::Color32::YELLOW),
-                    );
+                    match round_action(active_player_count(&player_list)) {
+                        RoundAction::Spin => {
+                            ui.label(
+                                egui::RichText::new("TAP to Spin!")
+                                    .size(36.0)
+                                    .strong()
+                                    .color(egui::Color32::YELLOW),
+                            );
+                        }
+                        RoundAction::Award => {
+                            if let Some(player) =
+                                player_list.players.iter().find(|player| player.is_active)
+                            {
+                                ui.label(
+                                    egui::RichText::new(&player.name)
+                                        .size(42.0)
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                );
+                            }
+                        }
+                        RoundAction::Menu => {}
+                    }
                 } else {
                     let srgba = current_player.color.to_srgba();
                     let active_color = egui::Color32::from_rgb(
@@ -523,11 +567,16 @@ fn render_result(
                         }
                         player_list.save();
                     }
-                    match *state.get() {
-                        AppState::ResultParty => {
-                            next_state.set(AppState::IdleParty);
+                    // The last remaining player was just removed, so the next round would be empty.
+                    if active_player_count(&player_list) == 0 {
+                        next_state.set(AppState::Menu);
+                    } else {
+                        match *state.get() {
+                            AppState::ResultParty => {
+                                next_state.set(AppState::IdleParty);
+                            }
+                            _ => next_state.set(AppState::IdleNormal),
                         }
-                        _ => next_state.set(AppState::IdleNormal),
                     }
                 }
                 if ui

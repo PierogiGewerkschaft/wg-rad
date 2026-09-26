@@ -1,7 +1,7 @@
 use crate::audio::{AudioData, AudioEngine, play_respin, play_tick};
 use crate::config::WheelConfig;
 use crate::particles::{ParticleEvent, ParticleUpdateSet};
-use crate::player::{Player, PlayerList, Winner};
+use crate::player::{Player, PlayerList, RoundAction, Winner, round_action};
 use crate::state::AppState;
 use crate::ui::TOP_PANEL_HEIGHT;
 use bevy::color::LinearRgba;
@@ -239,6 +239,9 @@ fn spawn_wheel(
     mut materials: ResMut<Assets<ColorMaterial>>,
     player_list: Res<PlayerList>,
     state: Res<State<AppState>>,
+    mut next_state: ResMut<NextState<AppState>>,
+    mut winner: ResMut<Winner>,
+    mut burst: EventWriter<ParticleEvent>,
     mut debug_info: ResMut<WheelDebugInfo>,
     _config: Res<WheelConfig>,
 ) {
@@ -248,7 +251,8 @@ fn spawn_wheel(
         .filter(|p| p.is_active)
         .cloned()
         .collect();
-    if active_players.is_empty() {
+    if round_action(active_players.len()) == RoundAction::Menu {
+        next_state.set(AppState::Menu);
         return;
     }
     let mut rng = rand::thread_rng();
@@ -360,6 +364,24 @@ fn spawn_wheel(
         });
         current_angle += angle;
     }
+    let sole_winner = if round_action(active_players.len()) == RoundAction::Award {
+        let player = active_players[0].clone();
+        let color = slices
+            .first()
+            .map(|slice| slice.color)
+            .unwrap_or_else(|| *spin_colors.get(&player.name).unwrap());
+        let srgba = color.to_srgba();
+        Some((
+            player,
+            [
+                (srgba.red * 255.0) as u8,
+                (srgba.green * 255.0) as u8,
+                (srgba.blue * 255.0) as u8,
+            ],
+        ))
+    } else {
+        None
+    };
     // One mesh, one draw. Slice colors are vertex colors; spin is the entity rotation.
     let wheel_mesh = new_wheel_mesh(&slices);
     let wheel_entity = commands
@@ -393,6 +415,18 @@ fn spawn_wheel(
         .id();
     commands.entity(root).add_child(wheel_entity);
     commands.entity(root).add_child(pointer);
+    if let Some((player, spin_color)) = sole_winner {
+        winner.player = Some(player);
+        winner.spin_color = spin_color;
+        if is_party {
+            burst.send(ParticleEvent);
+        }
+        next_state.set(if is_party {
+            AppState::ResultParty
+        } else {
+            AppState::ResultNormal
+        });
+    }
 }
 
 #[derive(Component)]

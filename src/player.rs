@@ -33,6 +33,24 @@ pub struct DebugSettings {
     pub enabled: bool,
 }
 
+/// What a round should do for this many checked players.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoundAction {
+    /// Nobody is selected, so the round cannot start.
+    Menu,
+    /// One player is selected, so they win without a spin.
+    Award,
+    Spin,
+}
+
+pub fn round_action(active_players: usize) -> RoundAction {
+    match active_players {
+        0 => RoundAction::Menu,
+        1 => RoundAction::Award,
+        _ => RoundAction::Spin,
+    }
+}
+
 impl PlayerList {
     fn default_players() -> Self {
         Self {
@@ -117,5 +135,18 @@ impl PlayerList {
         {
             let _ = std::fs::write("players.json", json);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RoundAction, round_action};
+
+    #[test]
+    fn zero_or_one_selected_player_does_not_spin() {
+        assert_eq!(round_action(0), RoundAction::Menu);
+        assert_eq!(round_action(1), RoundAction::Award);
+        assert_eq!(round_action(2), RoundAction::Spin);
+        assert_eq!(round_action(8), RoundAction::Spin);
     }
 }
