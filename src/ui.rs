@@ -7,9 +7,9 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::egui::Id;
 use bevy_egui::{EguiContexts, egui};
-use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 #[cfg(target_arch = "wasm32")]
 use js_sys;
+use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
 pub const TOP_PANEL_HEIGHT: f32 = 100.0;
 

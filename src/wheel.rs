@@ -1,14 +1,16 @@
 use crate::audio::{AudioData, AudioEngine, play_respin, play_tick};
 use crate::config::WheelConfig;
-use crate::particles::ParticleEvent;
+use crate::particles::{ParticleEvent, ParticleUpdateSet};
 use crate::player::{Player, PlayerList, Winner};
 use crate::state::AppState;
 use crate::ui::TOP_PANEL_HEIGHT;
+use bevy::color::LinearRgba;
 use bevy::prelude::*;
+use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::PrimitiveTopology;
 use bevy::render::view::NoFrustumCulling;
-use bevy::sprite::{MaterialMesh2dBundle, Mesh2dHandle};
+use bevy::sprite::{ColorMaterial, MaterialMesh2dBundle, Mesh2dHandle};
 use rand::Rng;
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -23,6 +25,7 @@ impl Plugin for WheelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentPlayer>()
             .init_resource::<WheelDebugInfo>()
+            .init_resource::<PulseScratch>()
             .add_systems(OnEnter(AppState::IdleNormal), spawn_wheel)
             .add_systems(OnEnter(AppState::IdleParty), spawn_wheel)
             .add_systems(
@@ -33,7 +36,8 @@ impl Plugin for WheelPlugin {
                         .chain()
                         .run_if(in_state(AppState::SpinningParty)),
                     resize_wheel,
-                ),
+                )
+                    .before(ParticleUpdateSet),
             )
             .add_systems(OnExit(AppState::ResultNormal), cleanup_wheel)
             .add_systems(OnExit(AppState::ResultParty), cleanup_wheel)
@@ -61,7 +65,6 @@ pub struct WheelState {
     pub last_slice_idx: Option<usize>,
 }
 
-#[derive(Component)]
 pub struct WheelSlice {
     pub index: usize,
     pub player: Player,
@@ -72,34 +75,140 @@ pub struct WheelSlice {
     pub color: Color,
 }
 
-fn build_slice_mesh(angle: f32) -> Mesh {
-    let mut positions = vec![[0.0, 0.0, 0.0]];
-    let mut normals = vec![[0.0, 0.0, 1.0]];
-    let mut uvs = vec![[0.5, 0.5]];
+#[derive(Component)]
+struct WheelSlices {
+    slices: Vec<WheelSlice>,
+}
+
+#[derive(Resource, Default)]
+struct PulseScratch {
+    next_angles: Vec<f32>,
+    sums: Vec<f32>,
+}
+
+fn slice_tessellation(angle: f32) -> (u32, f32, f32) {
     let start_angle = GAP_ANGLE / 2.0;
     let end_angle = angle - (GAP_ANGLE / 2.0);
     let effective_angle = (end_angle - start_angle).max(0.001);
     let resolution = (effective_angle * 30.0).max(3.0) as u32;
     let step = effective_angle / resolution as f32;
-    for i in 0..=resolution {
-        let a = start_angle + (i as f32 * step);
-        positions.push([a.cos() * WHEEL_RADIUS, a.sin() * WHEEL_RADIUS, 0.0]);
-        normals.push([0.0, 0.0, 1.0]);
-        uvs.push([0.5 + a.cos() * 0.5, 0.5 + a.sin() * 0.5]);
-    }
-    let mut indices = Vec::new();
-    for i in 1..=resolution {
-        indices.extend_from_slice(&[0, i, i + 1]);
-    }
+    (resolution, start_angle, step)
+}
+
+fn slice_vertex_count(angle: f32) -> usize {
+    slice_tessellation(angle).0 as usize + 2
+}
+
+fn slice_index_count(angle: f32) -> usize {
+    slice_tessellation(angle).0 as usize * 3
+}
+
+fn perturbed_angle(base_angle: f32, index: usize, t: f32, speed: f32, amplitude: f32) -> f32 {
+    let idx_offset = index as f32 * 2.1;
+    let wave1 = (t * speed + idx_offset).sin();
+    let wave2 = (t * speed * 2.3 + idx_offset * 1.4).sin() * 0.5;
+    let wave3 = (t * speed * 5.7 + idx_offset * 0.7).sin() * 0.25;
+    let combined_noise = (wave1 + wave2 + wave3) / 1.75;
+    let modifier = 1.0 + (amplitude * combined_noise);
+    (base_angle * modifier).max(0.01)
+}
+
+fn new_wheel_mesh(slices: &[WheelSlice]) -> Mesh {
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
     );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-    mesh.insert_indices(bevy::render::mesh::Indices::U32(indices));
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, Vec::<[f32; 3]>::new());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, Vec::<[f32; 4]>::new());
+    mesh.insert_indices(Indices::U32(Vec::new()));
+    write_wheel_mesh(&mut mesh, slices);
     mesh
+}
+
+fn write_wheel_mesh(mesh: &mut Mesh, slices: &[WheelSlice]) {
+    let vert_count: usize = slices
+        .iter()
+        .map(|slice| slice_vertex_count(slice.current_angle))
+        .sum();
+    let index_count: usize = slices
+        .iter()
+        .map(|slice| slice_index_count(slice.current_angle))
+        .sum();
+
+    {
+        let positions = match mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION) {
+            Some(VertexAttributeValues::Float32x3(values)) => values,
+            _ => panic!("wheel mesh is missing positions"),
+        };
+        if positions.len() != vert_count {
+            positions.resize(vert_count, [0.0; 3]);
+        }
+        let mut cursor = 0;
+        for slice in slices {
+            cursor = write_slice_positions(positions, cursor, slice);
+        }
+        debug_assert_eq!(cursor, vert_count);
+    }
+
+    {
+        let colors = match mesh.attribute_mut(Mesh::ATTRIBUTE_COLOR) {
+            Some(VertexAttributeValues::Float32x4(values)) => values,
+            _ => panic!("wheel mesh is missing colors"),
+        };
+        if colors.len() != vert_count {
+            colors.resize(vert_count, [0.0; 4]);
+        }
+        let mut cursor = 0;
+        for slice in slices {
+            let linear = LinearRgba::from(slice.color);
+            let rgba = [linear.red, linear.green, linear.blue, linear.alpha];
+            let count = slice_vertex_count(slice.current_angle);
+            for slot in &mut colors[cursor..cursor + count] {
+                *slot = rgba;
+            }
+            cursor += count;
+        }
+        debug_assert_eq!(cursor, vert_count);
+    }
+
+    {
+        let indices = match mesh.indices_mut() {
+            Some(Indices::U32(values)) => values,
+            _ => panic!("wheel mesh is missing indices"),
+        };
+        if indices.len() != index_count {
+            indices.resize(index_count, 0);
+        }
+        let mut index_cursor = 0;
+        let mut vertex_base = 0u32;
+        for slice in slices {
+            let resolution = slice_tessellation(slice.current_angle).0;
+            for i in 1..=resolution {
+                indices[index_cursor] = vertex_base;
+                indices[index_cursor + 1] = vertex_base + i;
+                indices[index_cursor + 2] = vertex_base + i + 1;
+                index_cursor += 3;
+            }
+            vertex_base += resolution + 2;
+        }
+        debug_assert_eq!(index_cursor, index_count);
+    }
+}
+
+fn write_slice_positions(
+    positions: &mut [[f32; 3]],
+    mut cursor: usize,
+    slice: &WheelSlice,
+) -> usize {
+    let (resolution, start_angle, step) = slice_tessellation(slice.current_angle);
+    positions[cursor] = [0.0, 0.0, 0.0];
+    cursor += 1;
+    for i in 0..=resolution {
+        let a = slice.start_offset + start_angle + (i as f32 * step);
+        positions[cursor] = [a.cos() * WHEEL_RADIUS, a.sin() * WHEEL_RADIUS, 0.0];
+        cursor += 1;
+    }
+    cursor
 }
 
 fn resize_wheel(
@@ -113,9 +222,14 @@ fn resize_wheel(
     let target_diameter = min_dim * config.wheel_screen_ratio;
     let scale_factor = target_diameter / (WHEEL_RADIUS * 2.0);
     let center_y = -(TOP_PANEL_HEIGHT / 2.0);
+    let new_scale = Vec3::splat(scale_factor);
     for mut transform in query.iter_mut() {
-        transform.scale = Vec3::splat(scale_factor);
-        transform.translation.y = center_y;
+        if transform.scale != new_scale {
+            transform.scale = new_scale;
+        }
+        if transform.translation.y != center_y {
+            transform.translation.y = center_y;
+        }
     }
 }
 
@@ -231,6 +345,23 @@ fn spawn_wheel(
         ))
         .id();
     let is_party = *state.get() == AppState::IdleParty;
+    let mut slices = Vec::with_capacity(all_slices.len());
+    let mut current_angle = 0.0;
+    for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
+        let color = *spin_colors.get(&player.name).unwrap();
+        slices.push(WheelSlice {
+            index: idx,
+            player,
+            base_angle: angle,
+            player_total_angle,
+            current_angle: angle,
+            start_offset: current_angle,
+            color,
+        });
+        current_angle += angle;
+    }
+    // One mesh, one draw. Slice colors are vertex colors; spin is the entity rotation.
+    let wheel_mesh = new_wheel_mesh(&slices);
     let wheel_entity = commands
         .spawn((
             WheelState {
@@ -239,35 +370,15 @@ fn spawn_wheel(
                 is_party_mode: is_party,
                 last_slice_idx: None,
             },
-            SpatialBundle::default(),
+            WheelSlices { slices },
+            MaterialMesh2dBundle {
+                mesh: meshes.add(wheel_mesh).into(),
+                material: materials.add(ColorMaterial::from(Color::WHITE)),
+                ..default()
+            },
+            NoFrustumCulling,
         ))
         .id();
-    let mut current_angle = 0.0;
-    for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
-        let color = *spin_colors.get(&player.name).unwrap();
-        let slice_entity = commands
-            .spawn((
-                WheelSlice {
-                    index: idx,
-                    player,
-                    base_angle: angle,
-                    player_total_angle,
-                    current_angle: angle,
-                    start_offset: current_angle,
-                    color,
-                },
-                MaterialMesh2dBundle {
-                    mesh: meshes.add(build_slice_mesh(angle)).into(),
-                    material: materials.add(color),
-                    transform: Transform::from_rotation(Quat::from_rotation_z(current_angle)),
-                    ..default()
-                },
-                NoFrustumCulling,
-            ))
-            .id();
-        commands.entity(wheel_entity).add_child(slice_entity);
-        current_angle += angle;
-    }
     let pointer = commands
         .spawn((
             MaterialMesh2dBundle {
@@ -289,8 +400,7 @@ struct WheelPointer;
 
 fn rotate_wheel(
     time: Res<Time>,
-    mut query: Query<(&mut Transform, &mut WheelState)>,
-    slice_query: Query<&WheelSlice>,
+    mut query: Query<(&mut Transform, &mut WheelState, &WheelSlices)>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
@@ -301,7 +411,7 @@ fn rotate_wheel(
     mut commands: Commands,
     mut respin_events: EventWriter<ParticleEvent>,
 ) {
-    let Ok((mut transform, mut wheel)) = query.get_single_mut() else {
+    let Ok((mut transform, mut wheel, wheel_slices)) = query.get_single_mut() else {
         return;
     };
     if wheel.velocity == 0.0 && transform.rotation == Quat::IDENTITY {
@@ -331,11 +441,13 @@ fn rotate_wheel(
     }
 
     let mut current_idx = None;
-    for slice in slice_query.iter() {
+    for slice in &wheel_slices.slices {
         if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
             current_idx = Some(slice.index);
-            current_player.name = slice.player.name.clone();
-            current_player.color = slice.color;
+            if wheel.last_slice_idx != current_idx {
+                current_player.name.clone_from(&slice.player.name);
+                current_player.color = slice.color;
+            }
             if wheel.velocity <= 0.0 {
                 winner.player = Some(slice.player.clone());
                 let srgba = slice.color.to_srgba();
@@ -396,73 +508,160 @@ fn rotate_wheel(
 
 fn party_pulse(
     time: Res<Time>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut query: Query<(Entity, &mut WheelSlice, &mut Transform, &Mesh2dHandle)>,
     config: Res<WheelConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut scratch: ResMut<PulseScratch>,
+    mut query: Query<(&mut WheelSlices, &Mesh2dHandle)>,
     mut debug_info: ResMut<WheelDebugInfo>,
 ) {
-    let t = time.elapsed_seconds();
-    let mut items: Vec<_> = query.iter_mut().collect();
-    items.sort_by_key(|(_, s, _, _)| s.index);
-    if items.is_empty() {
+    let Ok((mut wheel_slices, mesh_handle)) = query.get_single_mut() else {
+        return;
+    };
+    let mesh_id = mesh_handle.0.clone();
+    let slices = &mut wheel_slices.slices;
+    if slices.is_empty() {
         return;
     }
 
-    let mut player_sums: HashMap<String, f32> = HashMap::new();
-    let mut next_angles = Vec::with_capacity(items.len());
-    for (_, slice, _, _) in items.iter() {
-        let s = config.pulse_speed;
-        let idx_offset = slice.index as f32 * 2.1;
-        let wave1 = (t * s + idx_offset).sin();
-        let wave2 = (t * s * 2.3 + idx_offset * 1.4).sin() * 0.5;
-        let wave3 = (t * s * 5.7 + idx_offset * 0.7).sin() * 0.25;
-        let combined_noise = (wave1 + wave2 + wave3) / 1.75;
-        let modifier = 1.0 + (config.pulse_amplitude * combined_noise);
-        let perturbed = (slice.base_angle * modifier).max(0.01);
-        next_angles.push(perturbed);
-        *player_sums.entry(slice.player.name.clone()).or_insert(0.0) += perturbed;
+    let t = time.elapsed_seconds();
+    scratch.next_angles.clear();
+    scratch.sums.clear();
+    scratch.next_angles.reserve(slices.len());
+    scratch.sums.resize(slices.len(), 0.0);
+
+    for slice in slices.iter() {
+        scratch.next_angles.push(perturbed_angle(
+            slice.base_angle,
+            slice.index,
+            t,
+            config.pulse_speed,
+            config.pulse_amplitude,
+        ));
+    }
+    for i in 0..slices.len() {
+        let mut sum = 0.0;
+        for j in 0..slices.len() {
+            if slices[j].player.name == slices[i].player.name {
+                sum += scratch.next_angles[j];
+            }
+        }
+        scratch.sums[i] = sum;
     }
 
     let mut current_offset = 0.0;
-    let mut live_chunks: HashMap<String, Vec<f32>> = HashMap::new();
-
-    for (i, item) in items.iter_mut().enumerate() {
-        let (_, slice, transform, mesh_handle) = item;
-        let sum = player_sums[&slice.player.name];
-        let actual = (next_angles[i] / sum) * slice.player_total_angle;
-        slice.current_angle = actual;
-        slice.start_offset = current_offset;
-        transform.rotation = Quat::from_rotation_z(current_offset);
-        if let Some(mesh) = meshes.get_mut(&mesh_handle.0) {
-            *mesh = build_slice_mesh(actual);
-        }
-        live_chunks
-            .entry(slice.player.name.clone())
-            .or_default()
-            .push(actual / (PI * 2.0));
+    for i in 0..slices.len() {
+        let actual = (scratch.next_angles[i] / scratch.sums[i]) * slices[i].player_total_angle;
+        slices[i].current_angle = actual;
+        slices[i].start_offset = current_offset;
         current_offset += actual;
     }
 
     for (name, total, chunks) in debug_info.equations.iter_mut() {
-        if let Some(new_vals) = live_chunks.get(name) {
-            *total = new_vals.iter().sum();
-            *chunks = new_vals.clone();
+        chunks.clear();
+        for slice in slices.iter() {
+            if &slice.player.name == name {
+                chunks.push(slice.current_angle / (PI * 2.0));
+            }
         }
+        *total = chunks.iter().sum();
+    }
+
+    if let Some(mesh) = meshes.get_mut(&mesh_id) {
+        write_wheel_mesh(mesh, slices);
     }
 }
 
 fn cleanup_wheel(
     mut commands: Commands,
-    query: Query<
-        Entity,
-        Or<(
-            With<WheelState>,
-            With<WheelPointer>,
-            With<ResponsiveContainer>,
-        )>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    rendered: Query<
+        (&Mesh2dHandle, &Handle<ColorMaterial>),
+        Or<(With<WheelState>, With<WheelPointer>)>,
     >,
+    roots: Query<Entity, With<ResponsiveContainer>>,
 ) {
-    for ent in query.iter() {
+    for (mesh, material) in &rendered {
+        meshes.remove(&mesh.0);
+        materials.remove(material.id());
+    }
+    for ent in &roots {
         commands.entity(ent).despawn_recursive();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slice(index: usize, angle: f32, offset: f32) -> WheelSlice {
+        WheelSlice {
+            index,
+            player: Player {
+                name: "Ada".into(),
+                is_active: true,
+            },
+            base_angle: angle,
+            player_total_angle: angle,
+            current_angle: angle,
+            start_offset: offset,
+            color: Color::WHITE,
+        }
+    }
+
+    #[test]
+    fn outer_vertices_sit_on_the_wheel_in_the_slice() {
+        let piece = slice(0, PI / 2.0, PI / 2.0);
+        let mut positions = vec![[0.0; 3]; slice_vertex_count(piece.current_angle)];
+        let written = write_slice_positions(&mut positions, 0, &piece);
+        assert_eq!(written, positions.len());
+        assert_eq!(positions[0], [0.0, 0.0, 0.0]);
+        let (resolution, start_angle, step) = slice_tessellation(piece.current_angle);
+        for i in 0..=resolution {
+            let expected = piece.start_offset + start_angle + i as f32 * step;
+            let position = positions[i as usize + 1];
+            let radius = (position[0] * position[0] + position[1] * position[1]).sqrt();
+            assert!((radius - WHEEL_RADIUS).abs() < 1e-3, "radius {radius}");
+            let actual = position[1].atan2(position[0]);
+            let mut delta = (actual - expected).abs() % (PI * 2.0);
+            if delta > PI {
+                delta = PI * 2.0 - delta;
+            }
+            assert!(delta < 1e-3, "vertex {i} delta {delta}");
+        }
+    }
+
+    #[test]
+    fn wheel_mesh_indices_stay_inside_the_vertex_buffer() {
+        let slices = vec![
+            slice(0, 1.2, 0.0),
+            slice(1, 2.0, 1.2),
+            slice(2, PI * 2.0 - 3.2, 3.2),
+        ];
+        let mesh = new_wheel_mesh(&slices);
+        let vert_count = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .len();
+        let Indices::U32(indices) = mesh.indices().expect("indices") else {
+            panic!("expected u32 indices");
+        };
+        assert!(indices.iter().all(|index| (*index as usize) < vert_count));
+        assert_eq!(indices.len() % 3, 0);
+        assert!(vert_count > slices.len());
+    }
+
+    #[test]
+    fn perturbed_angle_stays_positive() {
+        let angle = perturbed_angle(0.4, 3, 1.25, 1.7, 0.6);
+        assert!(angle >= 0.01);
+    }
+
+    #[test]
+    fn fan_has_one_triangle_per_arc_step() {
+        let angle = 1.0;
+        let (resolution, _, _) = slice_tessellation(angle);
+        assert_eq!(slice_vertex_count(angle), resolution as usize + 2);
+        assert_eq!(slice_index_count(angle), resolution as usize * 3);
     }
 }
