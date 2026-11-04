@@ -26,6 +26,8 @@ impl Plugin for WheelPlugin {
         app.init_resource::<CurrentPlayer>()
             .init_resource::<WheelDebugInfo>()
             .init_resource::<PulseScratch>()
+            .add_systems(Startup, spawn_pipeline_warmup)
+            .add_systems(Update, despawn_pipeline_warmup)
             .add_systems(OnEnter(AppState::IdleNormal), spawn_wheel)
             .add_systems(OnEnter(AppState::IdleParty), spawn_wheel)
             .add_systems(
@@ -209,6 +211,98 @@ fn write_slice_positions(
         cursor += 1;
     }
     cursor
+}
+
+/// Frames the warm-up entities stay on screen; pipelines are created when first queued.
+const WARMUP_FRAMES: u32 = 5;
+
+#[derive(Component)]
+struct PipelineWarmup {
+    frames_left: u32,
+}
+
+fn respin_text(color: Color) -> Text {
+    Text::from_section(
+        "RESPIN!",
+        TextStyle {
+            font_size: 100.0,
+            color,
+            ..default()
+        },
+    )
+}
+
+fn pointer_mesh() -> Mesh {
+    RegularPolygon::new(20.0, 3).into()
+}
+
+/// Draws one invisible copy of every 2D thing the wheel screens use, during load.
+///
+/// WebGL compiles a render pipeline the first frame something needs it, and on Android
+/// that stalls for a long time. Without this the wheel and pointer pipelines compiled when
+/// the wheel appeared, and the sprite pipeline (plus the "RESPIN!" glyphs) on the first respin.
+fn spawn_pipeline_warmup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+) {
+    let invisible = Color::NONE;
+    let warm_slice = WheelSlice {
+        index: 0,
+        player: Player {
+            name: String::new(),
+            is_active: true,
+        },
+        base_angle: 0.5,
+        player_total_angle: 0.5,
+        current_angle: 0.5,
+        start_offset: 0.0,
+        color: invisible,
+    };
+    let material = materials.add(ColorMaterial::from(Color::WHITE.with_alpha(0.0)));
+    commands.spawn((
+        MaterialMesh2dBundle {
+            mesh: meshes.add(new_wheel_mesh(&[warm_slice])).into(),
+            material: material.clone(),
+            ..default()
+        },
+        PipelineWarmup {
+            frames_left: WARMUP_FRAMES,
+        },
+    ));
+    commands.spawn((
+        MaterialMesh2dBundle {
+            mesh: meshes.add(pointer_mesh()).into(),
+            material,
+            ..default()
+        },
+        PipelineWarmup {
+            frames_left: WARMUP_FRAMES,
+        },
+    ));
+    commands.spawn((
+        Text2dBundle {
+            text: respin_text(invisible),
+            ..default()
+        },
+        PipelineWarmup {
+            frames_left: WARMUP_FRAMES,
+        },
+    ));
+}
+
+fn despawn_pipeline_warmup(
+    mut commands: Commands,
+    mut query: Query<(Entity, &mut PipelineWarmup)>,
+) {
+    // Despawning drops the only strong handles, so the mesh and material assets go too.
+    for (entity, mut warmup) in &mut query {
+        if warmup.frames_left > 0 {
+            warmup.frames_left -= 1;
+            continue;
+        }
+        commands.entity(entity).despawn();
+    }
 }
 
 fn resize_wheel(
@@ -404,7 +498,7 @@ fn spawn_wheel(
     let pointer = commands
         .spawn((
             MaterialMesh2dBundle {
-                mesh: meshes.add(RegularPolygon::new(20.0, 3)).into(),
+                mesh: meshes.add(pointer_mesh()).into(),
                 material: materials.add(Color::srgb(1.0, 1.0, 1.0)),
                 transform: Transform::from_xyz(0.0, WHEEL_RADIUS + 20.0, 10.0)
                     .with_rotation(Quat::from_rotation_z(PI)),
@@ -521,14 +615,7 @@ fn rotate_wheel(
             respin_events.send(ParticleEvent);
             commands.spawn((
                 Text2dBundle {
-                    text: Text::from_section(
-                        "RESPIN!",
-                        TextStyle {
-                            font_size: 100.0,
-                            color: Color::srgb(1.0, 0.8, 0.1),
-                            ..default()
-                        },
-                    ),
+                    text: respin_text(Color::srgb(1.0, 0.8, 0.1)),
                     transform: Transform::from_xyz(0.0, 0.0, 50.0),
                     ..default()
                 },

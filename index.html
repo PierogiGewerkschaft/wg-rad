@@ -62,6 +62,15 @@
       <canvas id="game-canvas"></canvas>
     </div>
     <script>
+      // The first AudioContext of a page starts the browser's audio stack, which stalls
+      // the main thread for a noticeable time on phones. Pay that while loading, not
+      // in the frame where the game creates its own context after the first tap.
+      // This one stays suspended (no user gesture yet) and never plays anything.
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) window.__audioWarmup = new Ctx();
+      } catch (e) {}
+
       if ("serviceWorker" in navigator) {
         window.addEventListener("load", () => {
           navigator.serviceWorker

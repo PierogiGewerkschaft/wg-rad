@@ -42,8 +42,73 @@ impl Plugin for UiPlugin {
                 render_result.run_if(in_state(AppState::ResultParty)),
             )
             .add_systems(Update, animate_floating_text)
-            .add_systems(Update, render_version_overlay);
+            .add_systems(Update, render_version_overlay)
+            .add_systems(Update, prewarm_glyphs);
     }
+}
+
+/// Labels drawn outside the menu, at the sizes they are drawn with.
+const FIXED_LABELS: &[(&str, f32)] = &[
+    ("TAP to Spin!", 36.0),
+    ("⬅", 32.0),
+    ("Winner!", 28.0),
+    ("Next Round (Remove Winner)", 22.0),
+    ("Next Round", 22.0),
+    ("Back to Menu", 22.0),
+];
+/// Sizes player names are drawn with on the spin overlay and the result window.
+const NAME_SIZES: &[f32] = &[42.0, 56.0];
+
+/// Rasterizes every glyph the spin and result screens need while the menu is up.
+///
+/// egui adds glyphs to its font atlas on first use, and bevy_egui answers each atlas
+/// change by allocating and uploading the whole texture again. Without this, that
+/// happened on the frames a new name first passed the pointer and when the result
+/// window opened, which is where Android dropped frames.
+fn prewarm_glyphs(
+    mut contexts: EguiContexts,
+    player_list: Res<PlayerList>,
+    mut warmed_for: Local<Option<(u64, u32)>>,
+    mut frames: Local<u32>,
+) {
+    use std::hash::{Hash, Hasher};
+    // On native the window (and with it the egui context) only exists after a few frames.
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return;
+    };
+    // The custom fonts from `configure_egui_fonts` apply from the next egui frame on.
+    if *frames < 2 {
+        *frames += 1;
+        return;
+    }
+    let mut hasher = std::hash::DefaultHasher::new();
+    for player in &player_list.players {
+        player.name.hash(&mut hasher);
+    }
+    let key = (hasher.finish(), ctx.pixels_per_point().to_bits());
+    if *warmed_for == Some(key) {
+        return;
+    }
+    *warmed_for = Some(key);
+
+    let window_title_styles: Vec<egui::FontId> =
+        ctx.style().text_styles.values().cloned().collect();
+    ctx.fonts(|fonts| {
+        let warm = |text: &str, font: egui::FontId| {
+            let _ = fonts.layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE);
+        };
+        for (text, size) in FIXED_LABELS {
+            warm(text, egui::FontId::proportional(*size));
+        }
+        for font in window_title_styles {
+            warm("Result", font);
+        }
+        for player in &player_list.players {
+            for size in NAME_SIZES {
+                warm(&player.name, egui::FontId::proportional(*size));
+            }
+        }
+    });
 }
 
 #[derive(Component)]
