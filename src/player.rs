@@ -182,14 +182,12 @@ impl PlayerList {
         // Try reading from browser LocalStorage on the web
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(window) = web_sys::window() {
-                if let Ok(Some(storage)) = window.local_storage() {
-                    if let Ok(Some(json)) = storage.get_item("glucksrad_players") {
-                        if let Ok(players) = serde_json::from_str(&json) {
-                            return PlayerList { players };
-                        }
-                    }
-                }
+            if let Some(window) = web_sys::window()
+                && let Ok(Some(storage)) = window.local_storage()
+                && let Ok(Some(json)) = storage.get_item("glucksrad_players")
+                && let Ok(players) = serde_json::from_str(&json)
+            {
+                return PlayerList { players };
             }
             Self::default_players()
         }
@@ -211,10 +209,10 @@ impl PlayerList {
         // Use browser LocalStorage on the web
         #[cfg(target_arch = "wasm32")]
         {
-            if let Some(window) = web_sys::window() {
-                if let Ok(Some(storage)) = window.local_storage() {
-                    let _ = storage.set_item("glucksrad_players", &json);
-                }
+            if let Some(window) = web_sys::window()
+                && let Ok(Some(storage)) = window.local_storage()
+            {
+                let _ = storage.set_item("glucksrad_players", &json);
             }
         }
 

@@ -976,14 +976,13 @@ fn party_pulse(
     }
 }
 
+type WheelRenderedFilter = Or<(With<WheelState>, With<WheelPointer>)>;
+
 fn cleanup_wheel(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    rendered: Query<
-        (&Mesh2dHandle, &Handle<ColorMaterial>),
-        Or<(With<WheelState>, With<WheelPointer>)>,
-    >,
+    rendered: Query<(&Mesh2dHandle, &Handle<ColorMaterial>), WheelRenderedFilter>,
     roots: Query<Entity, With<ResponsiveContainer>>,
 ) {
     for (mesh, material) in &rendered {

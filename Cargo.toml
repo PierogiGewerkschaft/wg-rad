@@ -27,7 +27,6 @@ hound = "3.5"
 
 getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
-web-sys = { version = "0.3.95", features = ["Window", "Storage"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 bevy = { version = "0.14", features = ["x11", "wayland", "dynamic_linking"] }
@@ -40,6 +39,7 @@ bevy_egui = { version = "0.28", default-features = false, features = ["render"] 
 getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
 js-sys = "0.3"
+web-sys = { version = "0.3.95", features = ["Window", "Storage"] }
 
 [profile.release]
 # Smaller, faster wasm: whole-program optimization, and no symbol names in the binary.

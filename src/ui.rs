@@ -11,8 +11,6 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::egui::Id;
 use bevy_egui::{EguiContexts, egui};
-#[cfg(target_arch = "wasm32")]
-use js_sys;
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
 pub const TOP_PANEL_HEIGHT: f32 = 100.0;
@@ -168,6 +166,7 @@ fn try_init_audio(commands: &mut Commands, engine: &Option<ResMut<AudioEngine>>)
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_idle_input(
     mut contexts: EguiContexts,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -208,6 +207,7 @@ fn render_menu(
     mut session_roster: ResMut<SessionRoster>,
     mut aon_phase: ResMut<AllOrNothingPhase>,
     mut debug_settings: ResMut<DebugSettings>,
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables, unused_mut))]
     mut new_player_name: Local<String>,
     mut commands: Commands,
     engine: Option<ResMut<AudioEngine>>,
@@ -395,19 +395,17 @@ fn render_menu(
                         .rounding(6.0),
                     );
 
-                    if add_btn.clicked() {
-                        if let Some(window) = web_sys::window() {
-                            if let Ok(Some(name)) = window.prompt_with_message("Enter player name:")
-                            {
-                                let trimmed = name.trim();
-                                if !trimmed.is_empty() {
-                                    player_list.players.push(Player {
-                                        name: trimmed.to_string(),
-                                        is_active: true,
-                                    });
-                                    state_changed = true;
-                                }
-                            }
+                    if add_btn.clicked()
+                        && let Some(window) = web_sys::window()
+                        && let Ok(Some(name)) = window.prompt_with_message("Enter player name:")
+                    {
+                        let trimmed = name.trim();
+                        if !trimmed.is_empty() {
+                            player_list.players.push(Player {
+                                name: trimmed.to_string(),
+                                is_active: true,
+                            });
+                            state_changed = true;
                         }
                     }
                 }
