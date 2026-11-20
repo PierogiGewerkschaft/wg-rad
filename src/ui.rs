@@ -6,7 +6,7 @@ use crate::player::{
     round_action, team_joined_names,
 };
 use crate::state::AppState;
-use crate::wheel::{CurrentPlayer, WheelDebugInfo};
+use crate::wheel::{CurrentPlayer, WheelDebugInfo, WheelLegend, WheelLegendEntry};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy_egui::egui::Id;
@@ -14,12 +14,22 @@ use bevy_egui::{EguiContexts, egui};
 use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
 pub const TOP_PANEL_HEIGHT: f32 = 100.0;
+const LEGEND_FONT_SIZE: f32 = 16.0;
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SpinOverlaySet;
+
+#[derive(Resource, Default, Debug, Clone, Copy)]
+pub struct LegendLayout {
+    pub bottom_height: f32,
+}
 
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, render_menu.run_if(in_state(AppState::Menu)))
+        app.init_resource::<LegendLayout>()
+            .add_systems(Update, render_menu.run_if(in_state(AppState::Menu)))
             .add_systems(
                 Update,
                 (
@@ -33,7 +43,8 @@ impl Plugin for UiPlugin {
                             .or_else(in_state(AppState::SpinningParty)),
                     ),
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(SpinOverlaySet),
             )
             .add_systems(
                 Update,
@@ -70,9 +81,10 @@ const FIXED_LABELS: &[(&str, f32)] = &[
     (" ()", 36.0),
     (" ()", 42.0),
     (" + ", 15.0),
+    (" + ", LEGEND_FONT_SIZE),
 ];
 /// Sizes player names are drawn with on the spin overlay and the result window.
-const NAME_SIZES: &[f32] = &[15.0, 36.0, 42.0, 56.0];
+const NAME_SIZES: &[f32] = &[15.0, LEGEND_FONT_SIZE, 36.0, 42.0, 56.0];
 
 /// Rasterizes every glyph the spin and result screens need while the menu is up.
 ///
@@ -498,10 +510,200 @@ fn render_menu(
         });
 }
 
+const LEGEND_SWATCH_RADIUS: f32 = 6.0;
+const LEGEND_PILL_PAD_X: f32 = 11.0;
+const LEGEND_PILL_PAD_Y: f32 = 6.0;
+const LEGEND_SWATCH_GAP: f32 = 8.0;
+const LEGEND_PILL_GAP_X: f32 = 8.0;
+const LEGEND_PILL_GAP_Y: f32 = 8.0;
+
+fn pack_legend_rows(item_widths: &[f32], max_row_width: f32, gap_x: f32) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut current_row: Vec<usize> = Vec::new();
+    let mut current_width = 0.0;
+
+    for (idx, &width) in item_widths.iter().enumerate() {
+        let next_width = if current_row.is_empty() {
+            width
+        } else {
+            current_width + gap_x + width
+        };
+        if !current_row.is_empty() && next_width > max_row_width {
+            rows.push(std::mem::take(&mut current_row));
+            current_row.push(idx);
+            current_width = width;
+        } else {
+            current_row.push(idx);
+            current_width = next_width;
+        }
+    }
+    if !current_row.is_empty() {
+        rows.push(current_row);
+    }
+    rows
+}
+
+fn render_bottom_legend(ctx: &egui::Context, entries: &[WheelLegendEntry]) -> f32 {
+    if entries.is_empty() {
+        return 0.0;
+    }
+
+    let screen_height = ctx.screen_rect().height();
+    let max_content_height = (screen_height * 0.25).clamp(64.0, 180.0);
+    let panel_frame = egui::Frame::none()
+        .fill(egui::Color32::from_rgba_unmultiplied(14, 14, 18, 225))
+        .inner_margin(egui::Margin {
+            left: 16.0,
+            right: 16.0,
+            top: 10.0,
+            bottom: 20.0,
+        });
+
+    let response = egui::TopBottomPanel::bottom("wheel_legend")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(panel_frame)
+        .show(ctx, |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(max_content_height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    let available_width = ui.available_width().max(80.0);
+                    let pill_chrome_width = LEGEND_PILL_PAD_X * 2.0
+                        + LEGEND_SWATCH_RADIUS * 2.0
+                        + LEGEND_SWATCH_GAP
+                        + 1.0;
+                    let max_text_width = (available_width - pill_chrome_width).max(40.0);
+                    let font_id = egui::FontId::proportional(LEGEND_FONT_SIZE);
+                    let text_color = egui::Color32::from_rgb(235, 235, 242);
+                    let plus_color = egui::Color32::from_rgb(175, 175, 190);
+
+                    let mut pills = Vec::with_capacity(entries.len());
+                    let mut widths = Vec::with_capacity(entries.len());
+
+                    for entry in entries {
+                        let mut job = egui::text::LayoutJob {
+                            wrap: egui::text::TextWrapping {
+                                max_width: max_text_width,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        };
+                        if entry.is_team {
+                            let mut parts = entry.label.split(" + ").peekable();
+                            while let Some(part) = parts.next() {
+                                job.append(
+                                    part,
+                                    0.0,
+                                    egui::TextFormat::simple(font_id.clone(), text_color),
+                                );
+                                if parts.peek().is_some() {
+                                    job.append(
+                                        " + ",
+                                        0.0,
+                                        egui::TextFormat::simple(font_id.clone(), plus_color),
+                                    );
+                                }
+                            }
+                        } else {
+                            job.append(
+                                &entry.label,
+                                0.0,
+                                egui::TextFormat::simple(font_id.clone(), text_color),
+                            );
+                        }
+
+                        let galley = ui.fonts(|fonts| fonts.layout_job(job));
+                        let width = (galley.size().x + pill_chrome_width).min(available_width);
+                        let height = galley.size().y.max(LEGEND_SWATCH_RADIUS * 2.0)
+                            + LEGEND_PILL_PAD_Y * 2.0;
+                        widths.push(width);
+                        pills.push((entry, galley, width, height));
+                    }
+
+                    let rows = pack_legend_rows(&widths, available_width, LEGEND_PILL_GAP_X);
+                    ui.spacing_mut().item_spacing.y = LEGEND_PILL_GAP_Y;
+
+                    for row in rows {
+                        let row_width: f32 = row.iter().map(|&idx| pills[idx].2).sum::<f32>()
+                            + LEGEND_PILL_GAP_X * row.len().saturating_sub(1) as f32;
+                        let row_height = row
+                            .iter()
+                            .map(|&idx| pills[idx].3)
+                            .fold(0.0_f32, f32::max);
+
+                        let (row_rect, _) = ui.allocate_exact_size(
+                            egui::vec2(available_width, row_height),
+                            egui::Sense::hover(),
+                        );
+                        let painter = ui.painter();
+                        let mut x =
+                            row_rect.left() + ((row_rect.width() - row_width) * 0.5).max(0.0);
+
+                        for idx in row {
+                            let (entry, galley, width, height) = &pills[idx];
+                            let [r, g, b] = entry.color;
+                            let swatch_color = egui::Color32::from_rgb(r, g, b);
+                            let y = row_rect.top() + (row_height - *height) * 0.5;
+                            let pill_rect = egui::Rect::from_min_size(
+                                egui::pos2(x, y),
+                                egui::vec2(*width, *height),
+                            );
+
+                            let fill = egui::Color32::from_rgba_unmultiplied(30, 30, 36, 235);
+                            let border_alpha = if entry.is_team { 165 } else { 115 };
+                            let stroke = egui::Stroke::new(
+                                1.25_f32,
+                                egui::Color32::from_rgba_unmultiplied(r, g, b, border_alpha),
+                            );
+                            painter.rect(pill_rect, egui::Rounding::same(14.0), fill, stroke);
+
+                            let swatch_center = egui::pos2(
+                                pill_rect.left() + LEGEND_PILL_PAD_X + LEGEND_SWATCH_RADIUS,
+                                pill_rect.center().y,
+                            );
+                            painter.circle_filled(
+                                swatch_center,
+                                LEGEND_SWATCH_RADIUS,
+                                swatch_color,
+                            );
+                            painter.circle_stroke(
+                                swatch_center,
+                                LEGEND_SWATCH_RADIUS,
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(110)),
+                            );
+
+                            let text_pos = egui::pos2(
+                                pill_rect.left()
+                                    + LEGEND_PILL_PAD_X
+                                    + LEGEND_SWATCH_RADIUS * 2.0
+                                    + LEGEND_SWATCH_GAP,
+                                pill_rect.center().y - galley.size().y * 0.5,
+                            );
+                            painter.galley(text_pos, galley.clone(), text_color);
+
+                            x += *width + LEGEND_PILL_GAP_X;
+                        }
+                    }
+                });
+        });
+
+    let panel_rect = response.response.rect;
+    ctx.layer_painter(response.response.layer_id).hline(
+        panel_rect.x_range(),
+        panel_rect.top(),
+        egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(24)),
+    );
+
+    panel_rect.height()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_spin_overlay(
     mut contexts: EguiContexts,
     current_player: Res<CurrentPlayer>,
+    wheel_legend: Res<WheelLegend>,
+    mut legend_layout: ResMut<LegendLayout>,
     player_list: Res<PlayerList>,
     mut session_roster: ResMut<SessionRoster>,
     mut aon_phase: ResMut<AllOrNothingPhase>,
@@ -612,6 +814,8 @@ fn render_spin_overlay(
                 }
             });
         });
+
+    legend_layout.bottom_height = render_bottom_legend(ctx, &wheel_legend.entries);
 
     if debug_settings.enabled {
         egui::SidePanel::left("debug_panel")
@@ -1316,4 +1520,21 @@ fn render_version_overlay(mut contexts: EguiContexts, app_config: Res<AppConfig>
                     .color(egui::Color32::from_gray(150)),
             );
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pack_legend_rows_wraps_at_available_width() {
+        let rows = pack_legend_rows(&[100.0, 100.0, 100.0, 100.0], 220.0, 8.0);
+        assert_eq!(rows, vec![vec![0, 1], vec![2, 3]]);
+
+        let single_row = pack_legend_rows(&[80.0, 90.0, 70.0], 300.0, 8.0);
+        assert_eq!(single_row, vec![vec![0, 1, 2]]);
+
+        let oversize = pack_legend_rows(&[260.0, 90.0], 200.0, 8.0);
+        assert_eq!(oversize, vec![vec![0], vec![1]]);
+    }
 }

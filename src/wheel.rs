@@ -3,10 +3,10 @@ use crate::config::WheelConfig;
 use crate::particles::{ParticleEvent, ParticleUpdateSet};
 use crate::player::{
     AllOrNothingOutcome, AllOrNothingPhase, Player, PlayerList, RoundAction, Winner, round_action,
-    team_member_label,
+    team_joined_names, team_member_label,
 };
 use crate::state::AppState;
-use crate::ui::TOP_PANEL_HEIGHT;
+use crate::ui::{LegendLayout, SpinOverlaySet, TOP_PANEL_HEIGHT};
 use bevy::color::{Hsla, LinearRgba};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
@@ -27,6 +27,7 @@ pub struct WheelPlugin;
 impl Plugin for WheelPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CurrentPlayer>()
+            .init_resource::<WheelLegend>()
             .init_resource::<WheelDebugInfo>()
             .init_resource::<PulseScratch>()
             .add_systems(Startup, spawn_pipeline_warmup)
@@ -40,7 +41,7 @@ impl Plugin for WheelPlugin {
                     (party_pulse, rotate_wheel)
                         .chain()
                         .run_if(in_state(AppState::SpinningParty)),
-                    resize_wheel,
+                    resize_wheel.after(SpinOverlaySet),
                 )
                     .before(ParticleUpdateSet),
             )
@@ -57,6 +58,18 @@ pub struct ResponsiveContainer;
 pub struct CurrentPlayer {
     pub name: String,
     pub color: Color,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WheelLegendEntry {
+    pub label: String,
+    pub color: [u8; 3],
+    pub is_team: bool,
+}
+
+#[derive(Resource, Default, Clone, Debug)]
+pub struct WheelLegend {
+    pub entries: Vec<WheelLegendEntry>,
 }
 
 #[derive(Resource, Default)]
@@ -341,17 +354,35 @@ fn despawn_pipeline_warmup(
     }
 }
 
+fn wheel_viewport_transform(
+    window_width: f32,
+    window_height: f32,
+    top_height: f32,
+    bottom_height: f32,
+    wheel_screen_ratio: f32,
+) -> (f32, f32) {
+    let available_height = (window_height - top_height - bottom_height).max(1.0);
+    let min_dim = window_width.min(available_height);
+    let target_diameter = min_dim * wheel_screen_ratio;
+    let scale_factor = target_diameter / (WHEEL_RADIUS * 2.0);
+    let center_y = (bottom_height - top_height) / 2.0;
+    (scale_factor, center_y)
+}
+
 fn resize_wheel(
     windows: Query<&Window>,
     config: Res<WheelConfig>,
+    legend_layout: Res<LegendLayout>,
     mut query: Query<&mut Transform, With<ResponsiveContainer>>,
 ) {
     let window = windows.single();
-    let available_height = window.height() - TOP_PANEL_HEIGHT;
-    let min_dim = window.width().min(available_height);
-    let target_diameter = min_dim * config.wheel_screen_ratio;
-    let scale_factor = target_diameter / (WHEEL_RADIUS * 2.0);
-    let center_y = -(TOP_PANEL_HEIGHT / 2.0);
+    let (scale_factor, center_y) = wheel_viewport_transform(
+        window.width(),
+        window.height(),
+        TOP_PANEL_HEIGHT,
+        legend_layout.bottom_height,
+        config.wheel_screen_ratio,
+    );
     let new_scale = Vec3::splat(scale_factor);
     for mut transform in query.iter_mut() {
         if transform.scale != new_scale {
@@ -404,6 +435,23 @@ fn split_prob_into_exact_count(total_prob: f32, count: usize, rng: &mut impl Rng
 struct AllOrNothingWheelLayout {
     slices: Vec<WheelSlice>,
     equations: Vec<(String, f32, Vec<f32>)>,
+    legend: Vec<WheelLegendEntry>,
+}
+
+fn build_player_legend(
+    players: &[Player],
+    colors: &HashMap<String, Color>,
+) -> Vec<WheelLegendEntry> {
+    players
+        .iter()
+        .filter_map(|player| {
+            colors.get(&player.name).map(|color| WheelLegendEntry {
+                label: player.name.clone(),
+                color: color_to_rgb_u8(*color),
+                is_team: false,
+            })
+        })
+        .collect()
 }
 
 fn build_all_or_nothing_slices(
@@ -550,7 +598,19 @@ fn build_all_or_nothing_slices(
         idx += 1;
     }
 
-    AllOrNothingWheelLayout { slices, equations }
+    let mut legend = Vec::with_capacity(1 + remaining_players.len());
+    legend.push(WheelLegendEntry {
+        label: team_joined_names(original_winner, teammates),
+        color: team_color_u8,
+        is_team: true,
+    });
+    legend.extend(build_player_legend(remaining_players, &rem_colors));
+
+    AllOrNothingWheelLayout {
+        slices,
+        equations,
+        legend,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -564,6 +624,7 @@ fn spawn_wheel(
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
     mut current_player: ResMut<CurrentPlayer>,
+    mut wheel_legend: ResMut<WheelLegend>,
     mut burst: EventWriter<ParticleEvent>,
     mut debug_info: ResMut<WheelDebugInfo>,
     _config: Res<WheelConfig>,
@@ -575,6 +636,7 @@ fn spawn_wheel(
         .cloned()
         .collect();
     if round_action(active_players.len()) == RoundAction::Menu {
+        wheel_legend.entries.clear();
         next_state.set(AppState::Menu);
         return;
     }
@@ -583,7 +645,7 @@ fn spawn_wheel(
     let mut rng = rand::thread_rng();
     debug_info.equations.clear();
 
-    let (slices, sole_winner) = match &*aon_phase {
+    let (slices, legend_entries, sole_winner) = match &*aon_phase {
         AllOrNothingPhase::ActiveSpin {
             original_winner,
             teammates,
@@ -595,6 +657,7 @@ fn spawn_wheel(
                 .cloned()
                 .collect();
             if remaining_players.is_empty() {
+                wheel_legend.entries.clear();
                 next_state.set(AppState::Menu);
                 return;
             }
@@ -606,7 +669,7 @@ fn spawn_wheel(
                 &mut rng,
             );
             debug_info.equations = layout.equations;
-            (layout.slices, None)
+            (layout.slices, layout.legend, None)
         }
         _ => {
             let hue_step = 360.0 / active_players.len() as f32;
@@ -620,6 +683,7 @@ fn spawn_wheel(
             for (i, player) in active_players.iter().enumerate() {
                 spin_colors.insert(player.name.clone(), Color::hsl(hues[i], 0.85, 0.6));
             }
+            let legend = build_player_legend(&active_players, &spin_colors);
             let base_prob = 1.0 / active_players.len() as f32;
             let player_total_angle = base_prob * PI * 2.0;
             let mut all_slices = Vec::new();
@@ -698,9 +762,10 @@ fn spawn_wheel(
             } else {
                 None
             };
-            (slices, sole_winner)
+            (slices, legend, sole_winner)
         }
     };
+    wheel_legend.entries = legend_entries;
 
     let root = commands
         .spawn((
@@ -982,9 +1047,13 @@ fn cleanup_wheel(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
+    mut wheel_legend: ResMut<WheelLegend>,
+    mut legend_layout: ResMut<LegendLayout>,
     rendered: Query<(&Mesh2dHandle, &Handle<ColorMaterial>), WheelRenderedFilter>,
     roots: Query<Entity, With<ResponsiveContainer>>,
 ) {
+    wheel_legend.entries.clear();
+    legend_layout.bottom_height = 0.0;
     for (mesh, material) in &rendered {
         meshes.remove(&mesh.0);
         materials.remove(material.id());
@@ -1109,8 +1178,30 @@ mod tests {
             },
         ];
         let mut rng = StdRng::seed_from_u64(42);
-        let AllOrNothingWheelLayout { mut slices, .. } =
-            build_all_or_nothing_slices(&winner, &teammates, [220, 80, 60], &remaining, &mut rng);
+        let AllOrNothingWheelLayout {
+            mut slices, legend, ..
+        } = build_all_or_nothing_slices(&winner, &teammates, [220, 80, 60], &remaining, &mut rng);
+
+        assert_eq!(legend.len(), 4);
+        assert_eq!(
+            legend[0],
+            WheelLegendEntry {
+                label: "Dorian + Adrian + Daniel".into(),
+                color: [220, 80, 60],
+                is_team: true,
+            }
+        );
+        let legend_rem_names: Vec<&str> = legend[1..].iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(legend_rem_names, vec!["Jonas", "Kilian", "Tobias"]);
+        assert!(legend[1..].iter().all(|e| !e.is_team));
+        for entry in &legend[1..] {
+            let slice_color = slices
+                .iter()
+                .find(|s| s.owner.display_name() == entry.label)
+                .map(|s| color_to_rgb_u8(s.color))
+                .expect("remaining player slice");
+            assert_eq!(entry.color, slice_color);
+        }
 
         let team_labels: Vec<&str> = slices
             .iter()
@@ -1166,5 +1257,15 @@ mod tests {
             panic!("expected u32 indices");
         };
         assert!(indices.iter().all(|index| (*index as usize) < vert_count));
+    }
+
+    #[test]
+    fn wheel_viewport_centers_between_top_and_bottom_panels() {
+        let (scale_no_bottom, y_no_bottom) = wheel_viewport_transform(800.0, 900.0, 100.0, 0.0, 0.95);
+        assert!((y_no_bottom - (-50.0)).abs() < 1e-4);
+
+        let (scale_equal, y_equal) = wheel_viewport_transform(800.0, 900.0, 100.0, 100.0, 0.95);
+        assert!(y_equal.abs() < 1e-4);
+        assert!(scale_equal < scale_no_bottom);
     }
 }
