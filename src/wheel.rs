@@ -1,10 +1,13 @@
 use crate::audio::{AudioData, AudioEngine, play_respin, play_tick};
 use crate::config::WheelConfig;
 use crate::particles::{ParticleEvent, ParticleUpdateSet};
-use crate::player::{Player, PlayerList, RoundAction, Winner, round_action};
+use crate::player::{
+    AllOrNothingOutcome, AllOrNothingPhase, Player, PlayerList, RoundAction, Winner, round_action,
+    team_member_label,
+};
 use crate::state::AppState;
 use crate::ui::TOP_PANEL_HEIGHT;
-use bevy::color::LinearRgba;
+use bevy::color::{Hsla, LinearRgba};
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, VertexAttributeValues};
 use bevy::render::render_asset::RenderAssetUsages;
@@ -49,11 +52,13 @@ impl Plugin for WheelPlugin {
 
 #[derive(Component)]
 pub struct ResponsiveContainer;
+
 #[derive(Resource, Default)]
 pub struct CurrentPlayer {
     pub name: String,
     pub color: Color,
 }
+
 #[derive(Resource, Default)]
 pub struct WheelDebugInfo {
     pub equations: Vec<(String, f32, Vec<f32>)>,
@@ -67,9 +72,30 @@ pub struct WheelState {
     pub last_slice_idx: Option<usize>,
 }
 
+#[derive(Clone, Debug)]
+pub enum SliceOwner {
+    Player(Player),
+    TeamMember { display_label: String },
+}
+
+impl SliceOwner {
+    pub fn display_name(&self) -> &str {
+        match self {
+            Self::Player(player) => &player.name,
+            Self::TeamMember { display_label } => display_label,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_team(&self) -> bool {
+        matches!(self, Self::TeamMember { .. })
+    }
+}
+
 pub struct WheelSlice {
     pub index: usize,
-    pub player: Player,
+    pub group_id: String,
+    pub owner: SliceOwner,
     pub base_angle: f32,
     pub player_total_angle: f32,
     pub current_angle: f32,
@@ -86,6 +112,15 @@ struct WheelSlices {
 struct PulseScratch {
     next_angles: Vec<f32>,
     sums: Vec<f32>,
+}
+
+fn color_to_rgb_u8(color: Color) -> [u8; 3] {
+    let srgba = color.to_srgba();
+    [
+        (srgba.red * 255.0) as u8,
+        (srgba.green * 255.0) as u8,
+        (srgba.blue * 255.0) as u8,
+    ]
 }
 
 fn slice_tessellation(angle: f32) -> (u32, f32, f32) {
@@ -249,10 +284,11 @@ fn spawn_pipeline_warmup(
     let invisible = Color::NONE;
     let warm_slice = WheelSlice {
         index: 0,
-        player: Player {
+        group_id: String::new(),
+        owner: SliceOwner::Player(Player {
             name: String::new(),
             is_active: true,
-        },
+        }),
         base_angle: 0.5,
         player_total_angle: 0.5,
         current_angle: 0.5,
@@ -327,14 +363,207 @@ fn resize_wheel(
     }
 }
 
+fn split_prob_into_chunks(
+    total_prob: f32,
+    min_chunk_prob: f32,
+    max_chunk_prob: f32,
+    rng: &mut impl Rng,
+) -> Vec<f32> {
+    let mut chunks = Vec::new();
+    let mut rem = total_prob;
+    while rem > 0.0 {
+        if rem <= max_chunk_prob * 1.25 {
+            if rem > max_chunk_prob {
+                chunks.extend([rem / 2.0, rem / 2.0]);
+            } else {
+                chunks.push(rem);
+            }
+            break;
+        }
+        let upper_bound = max_chunk_prob.min(rem - min_chunk_prob);
+        let safe_upper = upper_bound.max(min_chunk_prob + f32::EPSILON);
+        let val = rng.gen_range(min_chunk_prob..safe_upper);
+        chunks.push(val);
+        rem -= val;
+    }
+    chunks
+}
+
+fn split_prob_into_exact_count(total_prob: f32, count: usize, rng: &mut impl Rng) -> Vec<f32> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let weights: Vec<f32> = (0..count).map(|_| rng.gen_range(0.65..1.35)).collect();
+    let sum: f32 = weights.iter().sum();
+    weights
+        .into_iter()
+        .map(|w| total_prob * (w / sum))
+        .collect()
+}
+
+struct AllOrNothingWheelLayout {
+    slices: Vec<WheelSlice>,
+    equations: Vec<(String, f32, Vec<f32>)>,
+}
+
+fn build_all_or_nothing_slices(
+    original_winner: &Player,
+    teammates: &[Player],
+    team_color_u8: [u8; 3],
+    remaining_players: &[Player],
+    rng: &mut impl Rng,
+) -> AllOrNothingWheelLayout {
+    use rand::seq::SliceRandom;
+
+    let team_color = Color::srgb_u8(team_color_u8[0], team_color_u8[1], team_color_u8[2]);
+    let team_hue = Hsla::from(team_color).hue;
+
+    // Keep remaining players at least 45 degrees away from the team hue for clear visual contrast.
+    let available_arc = 270.0;
+    let hue_step = available_arc / remaining_players.len() as f32;
+    let mut rem_hues: Vec<f32> = (0..remaining_players.len())
+        .map(|i| (team_hue + 45.0 + (i as f32 + 0.5) * hue_step) % 360.0)
+        .collect();
+    rem_hues.shuffle(rng);
+
+    let mut rem_colors = HashMap::new();
+    for (i, player) in remaining_players.iter().enumerate() {
+        rem_colors.insert(player.name.clone(), Color::hsl(rem_hues[i], 0.82, 0.56));
+    }
+
+    let team_members: Vec<Player> = std::iter::once(original_winner.clone())
+        .chain(teammates.iter().cloned())
+        .collect();
+    let team_member_labels: Vec<String> = team_members
+        .iter()
+        .map(|member| team_member_label(member, original_winner))
+        .collect();
+
+    let rem_prob = 0.5 / remaining_players.len() as f32;
+    let rem_total_angle = rem_prob * PI * 2.0;
+    let team_member_prob = 0.5 / team_members.len() as f32;
+    let team_member_total_angle = team_member_prob * PI * 2.0;
+
+    let entry_count = (remaining_players.len() + team_members.len()) as f32;
+    let max_chunk_prob = (0.15 / entry_count.sqrt()).clamp(0.04, 0.12);
+    let min_chunk_prob = 0.02;
+
+    let mut equations = Vec::new();
+    let mut positioned_rem = Vec::new();
+    let mut rem_chunk_counts = Vec::with_capacity(remaining_players.len());
+
+    for player in remaining_players {
+        let chunks = split_prob_into_chunks(rem_prob, min_chunk_prob, max_chunk_prob, rng);
+        rem_chunk_counts.push(chunks.len());
+        let chunk_sum: f32 = chunks.iter().sum();
+        equations.push((player.name.clone(), chunk_sum, chunks.clone()));
+
+        let stride = 1.0 / chunks.len() as f32;
+        let offset: f32 = rng.gen_range(0.0..stride);
+        let color = *rem_colors.get(&player.name).unwrap();
+        for (i, prob) in chunks.into_iter().enumerate() {
+            positioned_rem.push((
+                offset + (i as f32) * stride,
+                player.clone(),
+                prob * PI * 2.0,
+                color,
+            ));
+        }
+    }
+    positioned_rem.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    // Give each team member matching chunk counts so total team chunks equal total remaining
+    // chunks, then strictly alternate so no two team-colored slices touch.
+    let mut positioned_team = Vec::with_capacity(positioned_rem.len());
+    let mut team_equations = Vec::with_capacity(team_members.len());
+    let mut remaining_team_chunks = positioned_rem.len();
+    for (idx, (member, label)) in team_members
+        .iter()
+        .zip(team_member_labels.iter())
+        .enumerate()
+    {
+        let count = if idx + 1 == team_members.len() {
+            remaining_team_chunks.max(1)
+        } else {
+            let desired = rem_chunk_counts.get(idx).copied().unwrap_or(1).max(1);
+            let min_needed_for_rest = team_members.len() - idx - 1;
+            let capped = desired.min(
+                remaining_team_chunks
+                    .saturating_sub(min_needed_for_rest)
+                    .max(1),
+            );
+            remaining_team_chunks = remaining_team_chunks.saturating_sub(capped);
+            capped
+        };
+        let chunks = split_prob_into_exact_count(team_member_prob, count, rng);
+        let chunk_sum: f32 = chunks.iter().sum();
+        team_equations.push((label.clone(), chunk_sum, chunks.clone()));
+
+        let stride = 1.0 / chunks.len() as f32;
+        let offset: f32 = rng.gen_range(0.0..stride);
+        for (i, prob) in chunks.into_iter().enumerate() {
+            positioned_team.push((
+                offset + (i as f32) * stride,
+                member.name.clone(),
+                label.clone(),
+                prob * PI * 2.0,
+            ));
+        }
+    }
+    positioned_team.sort_by(|a, b| a.0.total_cmp(&b.0));
+    team_equations.extend(equations);
+    let equations = team_equations;
+
+    let mut slices = Vec::with_capacity(positioned_rem.len() * 2);
+    let mut current_offset = 0.0;
+    let mut idx = 0;
+
+    for ((_, member_id, member_label, team_angle), (_, player, rem_angle, rem_color)) in
+        positioned_team.into_iter().zip(positioned_rem)
+    {
+        slices.push(WheelSlice {
+            index: idx,
+            group_id: member_id,
+            owner: SliceOwner::TeamMember {
+                display_label: member_label,
+            },
+            base_angle: team_angle,
+            player_total_angle: team_member_total_angle,
+            current_angle: team_angle,
+            start_offset: current_offset,
+            color: team_color,
+        });
+        current_offset += team_angle;
+        idx += 1;
+
+        slices.push(WheelSlice {
+            index: idx,
+            group_id: player.name.clone(),
+            owner: SliceOwner::Player(player),
+            base_angle: rem_angle,
+            player_total_angle: rem_total_angle,
+            current_angle: rem_angle,
+            start_offset: current_offset,
+            color: rem_color,
+        });
+        current_offset += rem_angle;
+        idx += 1;
+    }
+
+    AllOrNothingWheelLayout { slices, equations }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_wheel(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     player_list: Res<PlayerList>,
+    aon_phase: Res<AllOrNothingPhase>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
+    mut current_player: ResMut<CurrentPlayer>,
     mut burst: EventWriter<ParticleEvent>,
     mut debug_info: ResMut<WheelDebugInfo>,
     _config: Res<WheelConfig>,
@@ -349,90 +578,130 @@ fn spawn_wheel(
         next_state.set(AppState::Menu);
         return;
     }
+    current_player.name.clear();
+
     let mut rng = rand::thread_rng();
-    let hue_step = 360.0 / active_players.len() as f32;
-    let base_hue = rng.gen_range(0.0..360.0);
-    let mut hues: Vec<f32> = (0..active_players.len())
-        .map(|i| (base_hue + i as f32 * hue_step) % 360.0)
-        .collect();
-    use rand::seq::SliceRandom;
-    hues.shuffle(&mut rng);
-    let mut spin_colors = HashMap::new();
-    for (i, player) in active_players.iter().enumerate() {
-        spin_colors.insert(player.name.clone(), Color::hsl(hues[i], 0.85, 0.6));
-    }
-    let base_prob = 1.0 / active_players.len() as f32;
-    let player_total_angle = base_prob * PI * 2.0;
-    let mut all_slices = Vec::new();
     debug_info.equations.clear();
-    let num_players = active_players.len() as f32;
-    let max_chunk_prob = (0.15 / num_players.sqrt()).clamp(0.04, 0.12);
-    let min_chunk_prob = 0.02;
 
-    for player in &active_players {
-        let mut chunks = Vec::new();
-        let mut rem = base_prob;
+    let (slices, sole_winner) = match &*aon_phase {
+        AllOrNothingPhase::ActiveSpin {
+            original_winner,
+            teammates,
+            team_color,
+        } => {
+            let remaining_players: Vec<_> = active_players
+                .iter()
+                .filter(|p| p.name != original_winner.name)
+                .cloned()
+                .collect();
+            if remaining_players.is_empty() {
+                next_state.set(AppState::Menu);
+                return;
+            }
+            let layout = build_all_or_nothing_slices(
+                original_winner,
+                teammates,
+                *team_color,
+                &remaining_players,
+                &mut rng,
+            );
+            debug_info.equations = layout.equations;
+            (layout.slices, None)
+        }
+        _ => {
+            let hue_step = 360.0 / active_players.len() as f32;
+            let base_hue = rng.gen_range(0.0..360.0);
+            let mut hues: Vec<f32> = (0..active_players.len())
+                .map(|i| (base_hue + i as f32 * hue_step) % 360.0)
+                .collect();
+            use rand::seq::SliceRandom;
+            hues.shuffle(&mut rng);
+            let mut spin_colors = HashMap::new();
+            for (i, player) in active_players.iter().enumerate() {
+                spin_colors.insert(player.name.clone(), Color::hsl(hues[i], 0.85, 0.6));
+            }
+            let base_prob = 1.0 / active_players.len() as f32;
+            let player_total_angle = base_prob * PI * 2.0;
+            let mut all_slices = Vec::new();
+            let num_players = active_players.len() as f32;
+            let max_chunk_prob = (0.15 / num_players.sqrt()).clamp(0.04, 0.12);
+            let min_chunk_prob = 0.02;
 
-        while rem > 0.0 {
-            if rem <= max_chunk_prob * 1.25 {
-                if rem > max_chunk_prob {
-                    chunks.extend([rem / 2.0, rem / 2.0]);
-                } else {
-                    chunks.push(rem);
+            for player in &active_players {
+                let chunks =
+                    split_prob_into_chunks(base_prob, min_chunk_prob, max_chunk_prob, &mut rng);
+                let chunk_sum: f32 = chunks.iter().sum();
+                debug_info
+                    .equations
+                    .push((player.name.clone(), chunk_sum, chunks.clone()));
+
+                all_slices.extend(
+                    chunks
+                        .into_iter()
+                        .map(|prob| (player.clone(), prob * PI * 2.0)),
+                );
+            }
+            if active_players.len() > 1 {
+                let mut player_groups: HashMap<String, Vec<_>> = HashMap::new();
+
+                for slice in std::mem::take(&mut all_slices) {
+                    player_groups
+                        .entry(slice.0.name.clone())
+                        .or_default()
+                        .push(slice);
                 }
-                break;
+
+                let mut positioned_slices: Vec<_> = player_groups
+                    .into_values()
+                    .flat_map(|slices| {
+                        let stride = 1.0 / slices.len() as f32;
+                        let offset: f32 = rng.gen_range(0.0..stride);
+
+                        slices
+                            .into_iter()
+                            .enumerate()
+                            .map(move |(i, slice)| (offset + (i as f32) * stride, slice))
+                    })
+                    .collect();
+
+                positioned_slices.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+                all_slices = positioned_slices
+                    .into_iter()
+                    .map(|(_, slice)| slice)
+                    .collect();
             }
 
-            let upper_bound = max_chunk_prob.min(rem - min_chunk_prob);
-            let safe_upper = upper_bound.max(min_chunk_prob + f32::EPSILON);
-
-            let val = rng.gen_range(min_chunk_prob..safe_upper);
-            chunks.push(val);
-            rem -= val;
+            let mut slices = Vec::with_capacity(all_slices.len());
+            let mut current_angle = 0.0;
+            for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
+                let color = *spin_colors.get(&player.name).unwrap();
+                slices.push(WheelSlice {
+                    index: idx,
+                    group_id: player.name.clone(),
+                    owner: SliceOwner::Player(player),
+                    base_angle: angle,
+                    player_total_angle,
+                    current_angle: angle,
+                    start_offset: current_angle,
+                    color,
+                });
+                current_angle += angle;
+            }
+            let sole_winner = if round_action(active_players.len()) == RoundAction::Award {
+                let player = active_players[0].clone();
+                let color = slices
+                    .first()
+                    .map(|slice| slice.color)
+                    .unwrap_or_else(|| *spin_colors.get(&player.name).unwrap());
+                Some((player, color_to_rgb_u8(color)))
+            } else {
+                None
+            };
+            (slices, sole_winner)
         }
+    };
 
-        let chunk_sum: f32 = chunks.iter().sum();
-        debug_info
-            .equations
-            .push((player.name.clone(), chunk_sum, chunks.clone()));
-
-        all_slices.extend(
-            chunks
-                .into_iter()
-                .map(|prob| (player.clone(), prob * std::f32::consts::PI * 2.0)),
-        );
-    }
-    if active_players.len() > 1 {
-        let mut rng = rand::thread_rng();
-        let mut player_groups: HashMap<String, Vec<_>> = HashMap::new();
-
-        for slice in std::mem::take(&mut all_slices) {
-            player_groups
-                .entry(slice.0.name.clone())
-                .or_default()
-                .push(slice);
-        }
-
-        let mut positioned_slices: Vec<_> = player_groups
-            .into_values()
-            .flat_map(|slices| {
-                let stride = 1.0 / slices.len() as f32;
-                let offset: f32 = rng.gen_range(0.0..stride);
-
-                slices
-                    .into_iter()
-                    .enumerate()
-                    .map(move |(i, slice)| (offset + (i as f32) * stride, slice))
-            })
-            .collect();
-
-        positioned_slices.sort_by(|a, b| a.0.total_cmp(&b.0));
-
-        all_slices = positioned_slices
-            .into_iter()
-            .map(|(_, slice)| slice)
-            .collect();
-    }
     let root = commands
         .spawn((
             ResponsiveContainer,
@@ -443,39 +712,6 @@ fn spawn_wheel(
         ))
         .id();
     let is_party = *state.get() == AppState::IdleParty;
-    let mut slices = Vec::with_capacity(all_slices.len());
-    let mut current_angle = 0.0;
-    for (idx, (player, angle)) in all_slices.into_iter().enumerate() {
-        let color = *spin_colors.get(&player.name).unwrap();
-        slices.push(WheelSlice {
-            index: idx,
-            player,
-            base_angle: angle,
-            player_total_angle,
-            current_angle: angle,
-            start_offset: current_angle,
-            color,
-        });
-        current_angle += angle;
-    }
-    let sole_winner = if round_action(active_players.len()) == RoundAction::Award {
-        let player = active_players[0].clone();
-        let color = slices
-            .first()
-            .map(|slice| slice.color)
-            .unwrap_or_else(|| *spin_colors.get(&player.name).unwrap());
-        let srgba = color.to_srgba();
-        Some((
-            player,
-            [
-                (srgba.red * 255.0) as u8,
-                (srgba.green * 255.0) as u8,
-                (srgba.blue * 255.0) as u8,
-            ],
-        ))
-    } else {
-        None
-    };
     // One mesh, one draw. Slice colors are vertex colors; spin is the entity rotation.
     let wheel_mesh = new_wheel_mesh(&slices);
     let wheel_entity = commands
@@ -526,12 +762,14 @@ fn spawn_wheel(
 #[derive(Component)]
 struct WheelPointer;
 
+#[allow(clippy::too_many_arguments)]
 fn rotate_wheel(
     time: Res<Time>,
     mut query: Query<(&mut Transform, &mut WheelState, &WheelSlices)>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     mut winner: ResMut<Winner>,
+    mut aon_phase: ResMut<AllOrNothingPhase>,
     mut current_player: ResMut<CurrentPlayer>,
     mut config: ResMut<WheelConfig>,
     audio_data: Res<AudioData>,
@@ -573,17 +811,48 @@ fn rotate_wheel(
         if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
             current_idx = Some(slice.index);
             if wheel.last_slice_idx != current_idx {
-                current_player.name.clone_from(&slice.player.name);
+                current_player.name = slice.owner.display_name().to_owned();
                 current_player.color = slice.color;
             }
             if wheel.velocity <= 0.0 {
-                winner.player = Some(slice.player.clone());
-                let srgba = slice.color.to_srgba();
-                winner.spin_color = [
-                    (srgba.red * 255.0) as u8,
-                    (srgba.green * 255.0) as u8,
-                    (srgba.blue * 255.0) as u8,
-                ];
+                match aon_phase.clone() {
+                    AllOrNothingPhase::ActiveSpin {
+                        original_winner,
+                        teammates,
+                        team_color,
+                    } => match &slice.owner {
+                        SliceOwner::TeamMember { display_label } => {
+                            winner.player = Some(original_winner.clone());
+                            winner.spin_color = team_color;
+                            *aon_phase = AllOrNothingPhase::Result {
+                                original_winner,
+                                teammates,
+                                team_color,
+                                outcome: AllOrNothingOutcome::TeamSelected {
+                                    landed_label: display_label.clone(),
+                                },
+                            };
+                        }
+                        SliceOwner::Player(player) => {
+                            winner.player = Some(player.clone());
+                            winner.spin_color = color_to_rgb_u8(slice.color);
+                            *aon_phase = AllOrNothingPhase::Result {
+                                original_winner,
+                                teammates,
+                                team_color,
+                                outcome: AllOrNothingOutcome::RemainingPlayerSelected(
+                                    player.clone(),
+                                ),
+                            };
+                        }
+                    },
+                    _ => {
+                        if let SliceOwner::Player(player) = &slice.owner {
+                            winner.player = Some(player.clone());
+                            winner.spin_color = color_to_rgb_u8(slice.color);
+                        }
+                    }
+                }
                 match *state.get() {
                     AppState::SpinningParty => {
                         respin_events.send(ParticleEvent);
@@ -627,6 +896,46 @@ fn rotate_wheel(
     }
 }
 
+fn apply_pulse_angles(
+    slices: &mut [WheelSlice],
+    t: f32,
+    pulse_speed: f32,
+    pulse_amplitude: f32,
+    scratch: &mut PulseScratch,
+) {
+    scratch.next_angles.clear();
+    scratch.sums.clear();
+    scratch.next_angles.reserve(slices.len());
+    scratch.sums.resize(slices.len(), 0.0);
+
+    for slice in slices.iter() {
+        scratch.next_angles.push(perturbed_angle(
+            slice.base_angle,
+            slice.index,
+            t,
+            pulse_speed,
+            pulse_amplitude,
+        ));
+    }
+    for i in 0..slices.len() {
+        let mut sum = 0.0;
+        for j in 0..slices.len() {
+            if slices[j].group_id == slices[i].group_id {
+                sum += scratch.next_angles[j];
+            }
+        }
+        scratch.sums[i] = sum;
+    }
+
+    let mut current_offset = 0.0;
+    for i in 0..slices.len() {
+        let actual = (scratch.next_angles[i] / scratch.sums[i]) * slices[i].player_total_angle;
+        slices[i].current_angle = actual;
+        slices[i].start_offset = current_offset;
+        current_offset += actual;
+    }
+}
+
 fn party_pulse(
     time: Res<Time>,
     config: Res<WheelConfig>,
@@ -644,43 +953,18 @@ fn party_pulse(
         return;
     }
 
-    let t = time.elapsed_seconds();
-    scratch.next_angles.clear();
-    scratch.sums.clear();
-    scratch.next_angles.reserve(slices.len());
-    scratch.sums.resize(slices.len(), 0.0);
-
-    for slice in slices.iter() {
-        scratch.next_angles.push(perturbed_angle(
-            slice.base_angle,
-            slice.index,
-            t,
-            config.pulse_speed,
-            config.pulse_amplitude,
-        ));
-    }
-    for i in 0..slices.len() {
-        let mut sum = 0.0;
-        for j in 0..slices.len() {
-            if slices[j].player.name == slices[i].player.name {
-                sum += scratch.next_angles[j];
-            }
-        }
-        scratch.sums[i] = sum;
-    }
-
-    let mut current_offset = 0.0;
-    for i in 0..slices.len() {
-        let actual = (scratch.next_angles[i] / scratch.sums[i]) * slices[i].player_total_angle;
-        slices[i].current_angle = actual;
-        slices[i].start_offset = current_offset;
-        current_offset += actual;
-    }
+    apply_pulse_angles(
+        slices,
+        time.elapsed_seconds(),
+        config.pulse_speed,
+        config.pulse_amplitude,
+        &mut scratch,
+    );
 
     for (name, total, chunks) in debug_info.equations.iter_mut() {
         chunks.clear();
         for slice in slices.iter() {
-            if &slice.player.name == name {
+            if slice.owner.display_name() == name {
                 chunks.push(slice.current_angle / (PI * 2.0));
             }
         }
@@ -714,13 +998,22 @@ fn cleanup_wheel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
-    fn slice(index: usize, angle: f32, offset: f32) -> WheelSlice {
+    fn slice(index: usize, angle: f32, offset: f32, is_team: bool) -> WheelSlice {
         WheelSlice {
             index,
-            player: Player {
-                name: "Ada".into(),
-                is_active: true,
+            group_id: if is_team { "Bob".into() } else { "Ada".into() },
+            owner: if is_team {
+                SliceOwner::TeamMember {
+                    display_label: "Bob (Ada)".into(),
+                }
+            } else {
+                SliceOwner::Player(Player {
+                    name: "Ada".into(),
+                    is_active: true,
+                })
             },
             base_angle: angle,
             player_total_angle: angle,
@@ -732,7 +1025,7 @@ mod tests {
 
     #[test]
     fn outer_vertices_sit_on_the_wheel_in_the_slice() {
-        let piece = slice(0, PI / 2.0, PI / 2.0);
+        let piece = slice(0, PI / 2.0, PI / 2.0, false);
         let mut positions = vec![[0.0; 3]; slice_vertex_count(piece.current_angle)];
         let written = write_slice_positions(&mut positions, 0, &piece);
         assert_eq!(written, positions.len());
@@ -755,9 +1048,9 @@ mod tests {
     #[test]
     fn wheel_mesh_indices_stay_inside_the_vertex_buffer() {
         let slices = vec![
-            slice(0, 1.2, 0.0),
-            slice(1, 2.0, 1.2),
-            slice(2, PI * 2.0 - 3.2, 3.2),
+            slice(0, 1.2, 0.0, true),
+            slice(1, 2.0, 1.2, false),
+            slice(2, PI * 2.0 - 3.2, 3.2, true),
         ];
         let mesh = new_wheel_mesh(&slices);
         let vert_count = mesh
@@ -784,5 +1077,95 @@ mod tests {
         let (resolution, _, _) = slice_tessellation(angle);
         assert_eq!(slice_vertex_count(angle), resolution as usize + 2);
         assert_eq!(slice_index_count(angle), resolution as usize * 3);
+    }
+
+    #[test]
+    fn all_or_nothing_wheel_is_exact_50_50_and_strictly_interleaved() {
+        let winner = Player {
+            name: "Dorian".into(),
+            is_active: true,
+        };
+        let teammates = vec![
+            Player {
+                name: "Adrian".into(),
+                is_active: false,
+            },
+            Player {
+                name: "Daniel".into(),
+                is_active: false,
+            },
+        ];
+        let remaining = vec![
+            Player {
+                name: "Jonas".into(),
+                is_active: true,
+            },
+            Player {
+                name: "Kilian".into(),
+                is_active: true,
+            },
+            Player {
+                name: "Tobias".into(),
+                is_active: true,
+            },
+        ];
+        let mut rng = StdRng::seed_from_u64(42);
+        let AllOrNothingWheelLayout { mut slices, .. } =
+            build_all_or_nothing_slices(&winner, &teammates, [220, 80, 60], &remaining, &mut rng);
+
+        let team_labels: Vec<&str> = slices
+            .iter()
+            .filter(|s| s.owner.is_team())
+            .map(|s| s.owner.display_name())
+            .collect();
+        assert!(team_labels.contains(&"Dorian"));
+        assert!(team_labels.contains(&"Adrian (Dorian)"));
+        assert!(team_labels.contains(&"Daniel (Dorian)"));
+
+        // Strictly alternating team / non-team slices, including wrap-around.
+        for i in 0..slices.len() {
+            let next = (i + 1) % slices.len();
+            assert_ne!(slices[i].owner.is_team(), slices[next].owner.is_team());
+        }
+
+        let team_angle: f32 = slices
+            .iter()
+            .filter(|s| s.owner.is_team())
+            .map(|s| s.current_angle)
+            .sum();
+        let rem_angle: f32 = slices
+            .iter()
+            .filter(|s| !s.owner.is_team())
+            .map(|s| s.current_angle)
+            .sum();
+        assert!((team_angle - PI).abs() < 1e-4, "team angle {team_angle}");
+        assert!((rem_angle - PI).abs() < 1e-4, "rem angle {rem_angle}");
+
+        // Party pulsing preserves exact 50:50 split.
+        let mut scratch = PulseScratch::default();
+        apply_pulse_angles(&mut slices, 3.7, 1.7, 0.6, &mut scratch);
+        let pulsed_team: f32 = slices
+            .iter()
+            .filter(|s| s.owner.is_team())
+            .map(|s| s.current_angle)
+            .sum();
+        let pulsed_rem: f32 = slices
+            .iter()
+            .filter(|s| !s.owner.is_team())
+            .map(|s| s.current_angle)
+            .sum();
+        assert!((pulsed_team - PI).abs() < 1e-4, "pulsed team {pulsed_team}");
+        assert!((pulsed_rem - PI).abs() < 1e-4, "pulsed rem {pulsed_rem}");
+
+        // Generated mesh is valid.
+        let mesh = new_wheel_mesh(&slices);
+        let vert_count = mesh
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .expect("positions")
+            .len();
+        let Indices::U32(indices) = mesh.indices().expect("indices") else {
+            panic!("expected u32 indices");
+        };
+        assert!(indices.iter().all(|index| (*index as usize) < vert_count));
     }
 }

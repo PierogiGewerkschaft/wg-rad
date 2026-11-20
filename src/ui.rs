@@ -1,6 +1,10 @@
 use crate::audio::AudioEngine;
 use crate::config::AppConfig;
-use crate::player::{DebugSettings, Player, PlayerList, RoundAction, Winner, round_action};
+use crate::player::{
+    AllOrNothingOutcome, AllOrNothingPhase, DebugSettings, Player, PlayerList, RoundAction,
+    SessionRoster, Winner, can_offer_all_or_nothing, eligible_teammates, required_teammate_count,
+    round_action, team_joined_names,
+};
 use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo};
 use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
@@ -50,14 +54,27 @@ impl Plugin for UiPlugin {
 /// Labels drawn outside the menu, at the sizes they are drawn with.
 const FIXED_LABELS: &[(&str, f32)] = &[
     ("TAP to Spin!", 36.0),
+    ("🎲 TAP to Spin!", 36.0),
     ("⬅", 32.0),
     ("Winner!", 28.0),
+    ("1st Winner", 20.0),
+    ("2nd Winner!", 28.0),
+    ("🎲 Team Safe!", 22.0),
+    ("🎲 Alles oder nichts", 22.0),
+    ("🎲 Alles oder nichts", 26.0),
+    ("Continue (2nd Winner)", 22.0),
     ("Next Round (Remove Winner)", 22.0),
     ("Next Round", 22.0),
     ("Back to Menu", 22.0),
+    ("🎲 Spin", 20.0),
+    ("Cancel", 20.0),
+    ("✓ 50 : 50", 16.0),
+    (" ()", 36.0),
+    (" ()", 42.0),
+    (" + ", 15.0),
 ];
 /// Sizes player names are drawn with on the spin overlay and the result window.
-const NAME_SIZES: &[f32] = &[42.0, 56.0];
+const NAME_SIZES: &[f32] = &[15.0, 36.0, 42.0, 56.0];
 
 /// Rasterizes every glyph the spin and result screens need while the menu is up.
 ///
@@ -183,10 +200,13 @@ fn handle_idle_input(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_menu(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<AppState>>,
     mut player_list: ResMut<PlayerList>,
+    mut session_roster: ResMut<SessionRoster>,
+    mut aon_phase: ResMut<AllOrNothingPhase>,
     mut debug_settings: ResMut<DebugSettings>,
     mut new_player_name: Local<String>,
     mut commands: Commands,
@@ -417,6 +437,8 @@ fn render_menu(
                         .clicked()
                     {
                         try_init_audio(&mut commands, &engine);
+                        session_roster.capture_from(&player_list);
+                        *aon_phase = AllOrNothingPhase::Inactive;
                         next_state.set(AppState::IdleNormal);
                     }
 
@@ -436,6 +458,8 @@ fn render_menu(
                         .clicked()
                     {
                         try_init_audio(&mut commands, &engine);
+                        session_roster.capture_from(&player_list);
+                        *aon_phase = AllOrNothingPhase::Inactive;
                         next_state.set(AppState::IdleParty);
                     }
                 });
@@ -476,10 +500,13 @@ fn render_menu(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_spin_overlay(
     mut contexts: EguiContexts,
     current_player: Res<CurrentPlayer>,
     player_list: Res<PlayerList>,
+    mut session_roster: ResMut<SessionRoster>,
+    mut aon_phase: ResMut<AllOrNothingPhase>,
     state: Res<State<AppState>>,
     mut next_state: ResMut<NextState<AppState>>,
     debug_settings: Res<DebugSettings>,
@@ -501,6 +528,8 @@ fn render_spin_overlay(
             );
 
             if back_btn.clicked() {
+                *aon_phase = AllOrNothingPhase::Inactive;
+                session_roster.clear();
                 next_state.set(AppState::Menu);
             }
         });
@@ -509,30 +538,59 @@ fn render_spin_overlay(
         .frame(egui::Frame::none().fill(egui::Color32::from_black_alpha(220)))
         .show(ctx, |ui: &mut egui::Ui| {
             ui.vertical_centered(|ui: &mut egui::Ui| {
-                ui.add_space(25.0);
                 if *state.get() == AppState::IdleNormal || *state.get() == AppState::IdleParty {
-                    match round_action(active_player_count(&player_list)) {
-                        RoundAction::Spin => {
+                    match &*aon_phase {
+                        AllOrNothingPhase::ActiveSpin { .. } => {
+                            ui.add_space(25.0);
                             ui.label(
-                                egui::RichText::new("TAP to Spin!")
+                                egui::RichText::new("🎲 TAP to Spin!")
                                     .size(36.0)
                                     .strong()
                                     .color(egui::Color32::YELLOW),
                             );
                         }
-                        RoundAction::Award => {
-                            if let Some(player) =
-                                player_list.players.iter().find(|player| player.is_active)
-                            {
-                                ui.label(
-                                    egui::RichText::new(&player.name)
-                                        .size(42.0)
-                                        .strong()
-                                        .color(egui::Color32::WHITE),
-                                );
+                        AllOrNothingPhase::PendingSecondWinner { first_winner_name } => {
+                            ui.add_space(16.0);
+                            ui.label(
+                                egui::RichText::new("TAP to Spin!")
+                                    .size(34.0)
+                                    .strong()
+                                    .color(egui::Color32::YELLOW),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "2nd Winner (1st: {first_winner_name})"
+                                ))
+                                .size(15.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                            );
+                        }
+                        _ => {
+                            ui.add_space(25.0);
+                            match round_action(active_player_count(&player_list)) {
+                                RoundAction::Spin => {
+                                    ui.label(
+                                        egui::RichText::new("TAP to Spin!")
+                                            .size(36.0)
+                                            .strong()
+                                            .color(egui::Color32::YELLOW),
+                                    );
+                                }
+                                RoundAction::Award => {
+                                    if let Some(player) =
+                                        player_list.players.iter().find(|player| player.is_active)
+                                    {
+                                        ui.label(
+                                            egui::RichText::new(&player.name)
+                                                .size(42.0)
+                                                .strong()
+                                                .color(egui::Color32::WHITE),
+                                        );
+                                    }
+                                }
+                                RoundAction::Menu => {}
                             }
                         }
-                        RoundAction::Menu => {}
                     }
                 } else {
                     let srgba = current_player.color.to_srgba();
@@ -541,9 +599,15 @@ fn render_spin_overlay(
                         (srgba.green * 255.0) as u8,
                         (srgba.blue * 255.0) as u8,
                     );
+                    ui.add_space(25.0);
+                    let size = if current_player.name.chars().count() > 16 {
+                        36.0
+                    } else {
+                        42.0
+                    };
                     ui.label(
                         egui::RichText::new(&current_player.name)
-                            .size(42.0)
+                            .size(size)
                             .strong()
                             .color(active_color),
                     );
@@ -585,73 +649,661 @@ fn render_spin_overlay(
     }
 }
 
+fn next_idle_state(state: AppState) -> AppState {
+    match state {
+        AppState::ResultParty => AppState::IdleParty,
+        _ => AppState::IdleNormal,
+    }
+}
+
+fn deactivate_player(player_list: &mut PlayerList, name: &str) {
+    if let Some(player) = player_list.players.iter_mut().find(|p| p.name == name) {
+        player.is_active = false;
+    }
+}
+
+fn add_teammate_candidate(
+    player_list: &mut PlayerList,
+    selected_names: &mut Vec<String>,
+    required_picks: usize,
+    raw_name: &str,
+) -> bool {
+    let trimmed = raw_name.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if player_list.players.iter().any(|p| p.name == trimmed) {
+        return false;
+    }
+    player_list.players.push(Player {
+        name: trimmed.to_string(),
+        is_active: false,
+    });
+    player_list.save();
+    if selected_names.len() < required_picks {
+        selected_names.push(trimmed.to_string());
+    }
+    true
+}
+
+fn draw_balance_bar(
+    ui: &mut egui::Ui,
+    team_count: usize,
+    remaining_count: usize,
+    team_color: egui::Color32,
+) {
+    let total = (team_count + remaining_count).max(1) as f32;
+    let team_frac = (team_count as f32 / total).clamp(0.0, 1.0);
+    let is_even = team_count == remaining_count;
+
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("Team: {team_count}"))
+                .size(15.0)
+                .strong()
+                .color(team_color),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(
+                egui::RichText::new(format!("Rest: {remaining_count}"))
+                    .size(15.0)
+                    .strong()
+                    .color(egui::Color32::LIGHT_GRAY),
+            );
+        });
+    });
+
+    let bar_height = 18.0;
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), bar_height),
+        egui::Sense::hover(),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(55, 55, 62));
+
+    let fill_width = rect.width() * team_frac;
+    let left_rect = egui::Rect::from_min_size(rect.min, egui::vec2(fill_width, rect.height()));
+    painter.rect_filled(left_rect, 6.0, team_color);
+
+    // Center 50:50 marker line
+    let mid_x = rect.center().x;
+    painter.line_segment(
+        [
+            egui::pos2(mid_x, rect.min.y - 2.0),
+            egui::pos2(mid_x, rect.max.y + 2.0),
+        ],
+        egui::Stroke::new(
+            2.0_f32,
+            if is_even {
+                egui::Color32::from_rgb(80, 220, 120)
+            } else {
+                egui::Color32::WHITE
+            },
+        ),
+    );
+
+    let team_pct = (team_frac * 100.0).round() as u32;
+    let rem_pct = 100u32.saturating_sub(team_pct);
+    ui.add_space(4.0);
+    ui.vertical_centered(|ui| {
+        if is_even {
+            ui.label(
+                egui::RichText::new("✓ 50 : 50")
+                    .size(16.0)
+                    .strong()
+                    .color(egui::Color32::from_rgb(80, 220, 120)),
+            );
+        } else {
+            ui.label(
+                egui::RichText::new(format!("{team_pct}% : {rem_pct}%"))
+                    .size(15.0)
+                    .color(egui::Color32::from_rgb(255, 200, 90)),
+            );
+        }
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_result(
     mut contexts: EguiContexts,
     mut next_state: ResMut<NextState<AppState>>,
     state: Res<State<AppState>>,
     mut player_list: ResMut<PlayerList>,
+    mut session_roster: ResMut<SessionRoster>,
+    mut aon_phase: ResMut<AllOrNothingPhase>,
     winner: Res<Winner>,
+    mut new_teammate_name: Local<String>,
     mut commands: Commands,
     engine: Option<ResMut<AudioEngine>>,
 ) {
     let ctx = contexts.ctx_mut();
+    let screen_width = ctx.screen_rect().width();
+    let screen_height = ctx.screen_rect().height();
+    let win_width = if screen_width < 500.0 {
+        screen_width * 0.92
+    } else {
+        400.0
+    };
+
+    let window_frame = egui::Frame::window(&ctx.style())
+        .inner_margin(egui::Margin::same(16.0))
+        .rounding(12.0)
+        .fill(egui::Color32::from_rgb(32, 32, 36));
+
+    let current_state = *state.get();
+    let next_round_label: &str = match current_state {
+        AppState::ResultParty => "Next Round (Remove Winner)",
+        _ => "Next Round",
+    };
+
     egui::Window::new("Result")
+        .title_bar(false)
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .collapsible(false)
         .resizable(false)
-        .default_width(400.0)
+        .frame(window_frame)
+        .min_width(win_width)
+        .max_width(win_width)
+        .max_height(screen_height * 0.92)
         .show(ctx, |ui: &mut egui::Ui| {
-            ui.vertical_centered(|ui: &mut egui::Ui| {
-                if let Some(player) = &winner.player {
-                    let color = egui::Color32::from_rgb(
-                        winner.spin_color[0],
-                        winner.spin_color[1],
-                        winner.spin_color[2],
+            ui.set_max_width(win_width);
+            let btn_width = ui.available_width();
+
+            let phase_snapshot = aon_phase.clone();
+            match phase_snapshot {
+                AllOrNothingPhase::Picking {
+                    original_winner,
+                    team_color,
+                    required_picks,
+                    mut selected_names,
+                } => {
+                    let team_egui_color =
+                        egui::Color32::from_rgb(team_color[0], team_color[1], team_color[2]);
+                    let remaining_count = required_picks + 1;
+
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("🎲 Alles oder nichts")
+                                .size(26.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(255, 205, 80)),
+                        );
+                        ui.add_space(6.0);
+                    });
+
+                    draw_balance_bar(
+                        ui,
+                        1 + selected_names.len(),
+                        remaining_count,
+                        team_egui_color,
                     );
-                    ui.label(egui::RichText::new("Winner!").size(28.0));
-                    ui.label(
-                        egui::RichText::new(&player.name)
-                            .size(56.0)
-                            .strong()
-                            .color(color),
-                    );
-                }
-                ui.add_space(40.0);
-                let button_text: &str = match *state.get() {
-                    AppState::ResultParty => "Next Round (Remove Winner)",
-                    _ => "Next Round",
-                };
-                if ui
-                    .button(egui::RichText::new(button_text).size(22.0))
-                    .clicked()
-                {
-                    try_init_audio(&mut commands, &engine);
-                    if let Some(w) = &winner.player {
-                        if let Some(p) = player_list.players.iter_mut().find(|p| p.name == w.name) {
-                            p.is_active = false;
-                        }
-                        player_list.save();
-                    }
-                    // The last remaining player was just removed, so the next round would be empty.
-                    if active_player_count(&player_list) == 0 {
-                        next_state.set(AppState::Menu);
-                    } else {
-                        match *state.get() {
-                            AppState::ResultParty => {
-                                next_state.set(AppState::IdleParty);
+                    ui.add_space(8.0);
+
+                    let list_frame = egui::Frame::none()
+                        .fill(egui::Color32::from_rgb(20, 20, 24))
+                        .rounding(8.0)
+                        .inner_margin(8.0);
+
+                    let candidates: Vec<String> =
+                        eligible_teammates(&player_list.players, &session_roster)
+                            .into_iter()
+                            .map(|p| p.name.clone())
+                            .collect();
+                    // Drop selections that no longer exist in candidates.
+                    selected_names.retain(|name| candidates.contains(name));
+                    let at_limit = selected_names.len() >= required_picks;
+
+                    list_frame.show(ui, |ui| {
+                        let scroll_height = (screen_height * 0.34).clamp(120.0, 260.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(scroll_height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if candidates.is_empty() {
+                                    ui.vertical_centered(|ui| {
+                                        ui.add_space(16.0);
+                                        ui.label(
+                                            egui::RichText::new("Add players below")
+                                                .size(16.0)
+                                                .color(egui::Color32::GRAY),
+                                        );
+                                    });
+                                } else {
+                                    for name in &candidates {
+                                        let is_selected = selected_names.contains(name);
+                                        let row_enabled = is_selected || !at_limit;
+                                        ui.add_enabled_ui(row_enabled, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let mut checked = is_selected;
+                                                if ui
+                                                    .add(egui::Checkbox::new(&mut checked, ""))
+                                                    .changed()
+                                                {
+                                                    if checked {
+                                                        if selected_names.len() < required_picks {
+                                                            selected_names.push(name.clone());
+                                                        }
+                                                    } else {
+                                                        selected_names.retain(|n| n != name);
+                                                    }
+                                                }
+                                                let text_color = if is_selected {
+                                                    egui::Color32::WHITE
+                                                } else if row_enabled {
+                                                    egui::Color32::LIGHT_GRAY
+                                                } else {
+                                                    egui::Color32::DARK_GRAY
+                                                };
+                                                let label = ui.add_sized(
+                                                    [ui.available_width(), 28.0],
+                                                    egui::Label::new(
+                                                        egui::RichText::new(name)
+                                                            .size(20.0)
+                                                            .color(text_color),
+                                                    )
+                                                    .sense(egui::Sense::click()),
+                                                );
+                                                if label.clicked() {
+                                                    if is_selected {
+                                                        selected_names.retain(|n| n != name);
+                                                    } else if selected_names.len() < required_picks
+                                                    {
+                                                        selected_names.push(name.clone());
+                                                    }
+                                                }
+                                            });
+                                        });
+                                        ui.separator();
+                                    }
+                                }
+                            });
+                    });
+
+                    ui.add_space(10.0);
+
+                    // Inline Add Player (5.2)
+                    ui.horizontal(|ui| {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        {
+                            let edit_res = ui.add_sized(
+                                [ui.available_width() - 80.0, 38.0],
+                                egui::TextEdit::singleline(&mut *new_teammate_name)
+                                    .hint_text("Add player...")
+                                    .margin(egui::vec2(8.0, 8.0)),
+                            );
+                            let add_btn = ui.add_sized(
+                                [72.0, 38.0],
+                                egui::Button::new(egui::RichText::new("Add").size(16.0).strong())
+                                    .fill(egui::Color32::from_rgb(60, 60, 65))
+                                    .rounding(6.0),
+                            );
+                            if (add_btn.clicked()
+                                || (edit_res.has_focus()
+                                    && ui.input(|i| i.key_pressed(egui::Key::Enter))))
+                                && add_teammate_candidate(
+                                    &mut player_list,
+                                    &mut selected_names,
+                                    required_picks,
+                                    &new_teammate_name,
+                                )
+                            {
+                                new_teammate_name.clear();
+                                edit_res.request_focus();
                             }
-                            _ => next_state.set(AppState::IdleNormal),
                         }
+
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let add_btn = ui.add_sized(
+                                [ui.available_width(), 40.0],
+                                egui::Button::new(
+                                    egui::RichText::new("➕ Add New Player").size(18.0).strong(),
+                                )
+                                .fill(egui::Color32::from_rgb(50, 50, 55))
+                                .rounding(6.0),
+                            );
+                            if add_btn.clicked()
+                                && let Some(window) = web_sys::window()
+                                && let Ok(Some(name)) =
+                                    window.prompt_with_message("Enter player name:")
+                            {
+                                add_teammate_candidate(
+                                    &mut player_list,
+                                    &mut selected_names,
+                                    required_picks,
+                                    &name,
+                                );
+                            }
+                        }
+                    });
+
+                    ui.add_space(12.0);
+
+                    let ready = selected_names.len() == required_picks;
+                    let mut start_spin = false;
+                    let mut cancelled = false;
+
+                    ui.horizontal(|ui| {
+                        let gap = 8.0;
+                        let spin_w = (ui.available_width() - gap) * 0.62;
+                        let cancel_w = ui.available_width() - spin_w - gap;
+
+                        ui.add_enabled_ui(ready, |ui| {
+                            let spin_btn = egui::Button::new(
+                                egui::RichText::new("🎲 Spin")
+                                    .size(20.0)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(211, 84, 0))
+                            .rounding(8.0);
+                            if ui.add_sized([spin_w, 46.0], spin_btn).clicked() {
+                                start_spin = true;
+                            }
+                        });
+
+                        let cancel_btn = egui::Button::new(
+                            egui::RichText::new("Cancel")
+                                .size(20.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .fill(egui::Color32::from_rgb(55, 55, 62))
+                        .rounding(8.0);
+                        if ui.add_sized([cancel_w, 46.0], cancel_btn).clicked() {
+                            cancelled = true;
+                        }
+                    });
+
+                    if start_spin {
+                        try_init_audio(&mut commands, &engine);
+                        let teammates: Vec<Player> = selected_names
+                            .iter()
+                            .filter_map(|name| {
+                                player_list
+                                    .players
+                                    .iter()
+                                    .find(|p| &p.name == name)
+                                    .cloned()
+                            })
+                            .collect();
+                        new_teammate_name.clear();
+                        *aon_phase = AllOrNothingPhase::ActiveSpin {
+                            original_winner,
+                            teammates,
+                            team_color,
+                        };
+                        next_state.set(next_idle_state(current_state));
+                    } else if cancelled {
+                        new_teammate_name.clear();
+                        *aon_phase = AllOrNothingPhase::Inactive;
+                    } else {
+                        *aon_phase = AllOrNothingPhase::Picking {
+                            original_winner,
+                            team_color,
+                            required_picks,
+                            selected_names,
+                        };
                     }
                 }
-                if ui
-                    .button(egui::RichText::new("Back to Menu").size(22.0))
-                    .clicked()
-                {
-                    try_init_audio(&mut commands, &engine);
-                    next_state.set(AppState::Menu);
+                AllOrNothingPhase::Result {
+                    original_winner,
+                    teammates,
+                    team_color: _,
+                    outcome,
+                } => {
+                    let team_label = team_joined_names(&original_winner, &teammates);
+                    ui.vertical_centered(|ui| {
+                        let color = egui::Color32::from_rgb(
+                            winner.spin_color[0],
+                            winner.spin_color[1],
+                            winner.spin_color[2],
+                        );
+                        match outcome {
+                            AllOrNothingOutcome::RemainingPlayerSelected(selected_player) => {
+                                ui.label(
+                                    egui::RichText::new("🎲 Team Safe!")
+                                        .size(22.0)
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(80, 220, 120)),
+                                );
+                                ui.add_space(6.0);
+                                ui.label(egui::RichText::new("1st Winner").size(20.0));
+                                ui.label(
+                                    egui::RichText::new(&selected_player.name)
+                                        .size(56.0)
+                                        .strong()
+                                        .color(color),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!("{team_label} out"))
+                                        .size(15.0)
+                                        .color(egui::Color32::LIGHT_GRAY),
+                                );
+                                ui.add_space(24.0);
+
+                                let continue_btn = egui::Button::new(
+                                    egui::RichText::new("Continue (2nd Winner)")
+                                        .size(22.0)
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(41, 128, 185))
+                                .rounding(8.0);
+                                if ui.add_sized([btn_width, 48.0], continue_btn).clicked() {
+                                    try_init_audio(&mut commands, &engine);
+                                    deactivate_player(&mut player_list, &original_winner.name);
+                                    deactivate_player(&mut player_list, &selected_player.name);
+                                    player_list.save();
+                                    if active_player_count(&player_list) == 0 {
+                                        *aon_phase = AllOrNothingPhase::Inactive;
+                                        session_roster.clear();
+                                        next_state.set(AppState::Menu);
+                                    } else {
+                                        *aon_phase = AllOrNothingPhase::PendingSecondWinner {
+                                            first_winner_name: selected_player.name.clone(),
+                                        };
+                                        next_state.set(next_idle_state(current_state));
+                                    }
+                                }
+                            }
+                            AllOrNothingOutcome::TeamSelected { landed_label } => {
+                                ui.label(egui::RichText::new("Winner!").size(28.0));
+                                ui.label(
+                                    egui::RichText::new(&original_winner.name)
+                                        .size(56.0)
+                                        .strong()
+                                        .color(color),
+                                );
+                                if landed_label != original_winner.name {
+                                    ui.label(
+                                        egui::RichText::new(format!("🎲 {landed_label}"))
+                                            .size(15.0)
+                                            .color(egui::Color32::LIGHT_GRAY),
+                                    );
+                                }
+                                ui.add_space(24.0);
+
+                                let next_btn = egui::Button::new(
+                                    egui::RichText::new(next_round_label)
+                                        .size(22.0)
+                                        .strong()
+                                        .color(egui::Color32::WHITE),
+                                )
+                                .fill(egui::Color32::from_rgb(41, 128, 185))
+                                .rounding(8.0);
+                                if ui.add_sized([btn_width, 48.0], next_btn).clicked() {
+                                    try_init_audio(&mut commands, &engine);
+                                    deactivate_player(&mut player_list, &original_winner.name);
+                                    player_list.save();
+                                    *aon_phase = AllOrNothingPhase::Inactive;
+                                    if active_player_count(&player_list) == 0 {
+                                        session_roster.clear();
+                                        next_state.set(AppState::Menu);
+                                    } else {
+                                        next_state.set(next_idle_state(current_state));
+                                    }
+                                }
+                            }
+                        }
+
+                        ui.add_space(10.0);
+                        let menu_btn = egui::Button::new(
+                            egui::RichText::new("Back to Menu")
+                                .size(22.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .fill(egui::Color32::from_rgb(55, 55, 62))
+                        .rounding(8.0);
+                        if ui.add_sized([btn_width, 46.0], menu_btn).clicked() {
+                            try_init_audio(&mut commands, &engine);
+                            *aon_phase = AllOrNothingPhase::Inactive;
+                            session_roster.clear();
+                            next_state.set(AppState::Menu);
+                        }
+                    });
                 }
-            });
+                AllOrNothingPhase::PendingSecondWinner { first_winner_name } => {
+                    ui.vertical_centered(|ui| {
+                        if let Some(player) = &winner.player {
+                            let color = egui::Color32::from_rgb(
+                                winner.spin_color[0],
+                                winner.spin_color[1],
+                                winner.spin_color[2],
+                            );
+                            ui.label(egui::RichText::new("2nd Winner!").size(28.0));
+                            ui.label(
+                                egui::RichText::new(&player.name)
+                                    .size(56.0)
+                                    .strong()
+                                    .color(color),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("1st: {first_winner_name}"))
+                                    .size(15.0)
+                                    .color(egui::Color32::LIGHT_GRAY),
+                            );
+                        }
+                        ui.add_space(28.0);
+
+                        let next_btn = egui::Button::new(
+                            egui::RichText::new(next_round_label)
+                                .size(22.0)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(41, 128, 185))
+                        .rounding(8.0);
+                        if ui.add_sized([btn_width, 48.0], next_btn).clicked() {
+                            try_init_audio(&mut commands, &engine);
+                            if let Some(w) = &winner.player {
+                                deactivate_player(&mut player_list, &w.name);
+                                player_list.save();
+                            }
+                            *aon_phase = AllOrNothingPhase::Inactive;
+                            if active_player_count(&player_list) == 0 {
+                                session_roster.clear();
+                                next_state.set(AppState::Menu);
+                            } else {
+                                next_state.set(next_idle_state(current_state));
+                            }
+                        }
+
+                        ui.add_space(10.0);
+                        let menu_btn = egui::Button::new(
+                            egui::RichText::new("Back to Menu")
+                                .size(22.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .fill(egui::Color32::from_rgb(55, 55, 62))
+                        .rounding(8.0);
+                        if ui.add_sized([btn_width, 46.0], menu_btn).clicked() {
+                            try_init_audio(&mut commands, &engine);
+                            *aon_phase = AllOrNothingPhase::Inactive;
+                            session_roster.clear();
+                            next_state.set(AppState::Menu);
+                        }
+                    });
+                }
+                AllOrNothingPhase::Inactive | AllOrNothingPhase::ActiveSpin { .. } => {
+                    let remaining_active = active_player_count(&player_list).saturating_sub(1);
+                    ui.vertical_centered(|ui| {
+                        if let Some(player) = &winner.player {
+                            let color = egui::Color32::from_rgb(
+                                winner.spin_color[0],
+                                winner.spin_color[1],
+                                winner.spin_color[2],
+                            );
+                            ui.label(egui::RichText::new("Winner!").size(28.0));
+                            ui.label(
+                                egui::RichText::new(&player.name)
+                                    .size(56.0)
+                                    .strong()
+                                    .color(color),
+                            );
+                        }
+                        ui.add_space(28.0);
+
+                        let next_btn = egui::Button::new(
+                            egui::RichText::new(next_round_label)
+                                .size(22.0)
+                                .strong()
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(41, 128, 185))
+                        .rounding(8.0);
+                        if ui.add_sized([btn_width, 48.0], next_btn).clicked() {
+                            try_init_audio(&mut commands, &engine);
+                            if let Some(w) = &winner.player {
+                                deactivate_player(&mut player_list, &w.name);
+                                player_list.save();
+                            }
+                            if active_player_count(&player_list) == 0 {
+                                session_roster.clear();
+                                next_state.set(AppState::Menu);
+                            } else {
+                                next_state.set(next_idle_state(current_state));
+                            }
+                        }
+
+                        if can_offer_all_or_nothing(remaining_active)
+                            && let Some(player) = &winner.player
+                        {
+                            ui.add_space(10.0);
+                            let aon_btn = egui::Button::new(
+                                egui::RichText::new("🎲 Alles oder nichts")
+                                    .size(22.0)
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(211, 84, 0))
+                            .rounding(8.0);
+                            if ui.add_sized([btn_width, 48.0], aon_btn).clicked() {
+                                *aon_phase = AllOrNothingPhase::Picking {
+                                    original_winner: player.clone(),
+                                    team_color: winner.spin_color,
+                                    required_picks: required_teammate_count(remaining_active),
+                                    selected_names: Vec::new(),
+                                };
+                            }
+                        }
+
+                        ui.add_space(10.0);
+                        let menu_btn = egui::Button::new(
+                            egui::RichText::new("Back to Menu")
+                                .size(22.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .fill(egui::Color32::from_rgb(55, 55, 62))
+                        .rounding(8.0);
+                        if ui.add_sized([btn_width, 46.0], menu_btn).clicked() {
+                            try_init_audio(&mut commands, &engine);
+                            *aon_phase = AllOrNothingPhase::Inactive;
+                            session_roster.clear();
+                            next_state.set(AppState::Menu);
+                        }
+                    });
+                }
+            }
         });
 }
 fn render_version_overlay(mut contexts: EguiContexts, app_config: Res<AppConfig>) {

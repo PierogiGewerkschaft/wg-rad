@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub struct PlayerPlugin;
 
@@ -7,7 +8,9 @@ impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(PlayerList::load())
             .init_resource::<Winner>()
-            .init_resource::<DebugSettings>();
+            .init_resource::<DebugSettings>()
+            .init_resource::<SessionRoster>()
+            .init_resource::<AllOrNothingPhase>();
     }
 }
 
@@ -31,6 +34,91 @@ pub struct Winner {
 #[derive(Resource, Default)]
 pub struct DebugSettings {
     pub enabled: bool,
+}
+
+/// Captures which players were selected when leaving the menu so players
+/// eliminated in earlier rounds are not offered as non-previously selected teammates.
+#[derive(Resource, Default, Debug, Clone)]
+pub struct SessionRoster {
+    pub initial_active: HashSet<String>,
+}
+
+impl SessionRoster {
+    pub fn capture_from(&mut self, player_list: &PlayerList) {
+        self.initial_active = player_list
+            .players
+            .iter()
+            .filter(|player| player.is_active)
+            .map(|player| player.name.clone())
+            .collect();
+    }
+
+    pub fn clear(&mut self) {
+        self.initial_active.clear();
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AllOrNothingOutcome {
+    /// Wheel landed on the winner's team -> original winner is the final winner.
+    TeamSelected { landed_label: String },
+    /// Wheel landed on a remaining player -> team is safe, this player is the 1st winner.
+    RemainingPlayerSelected(Player),
+}
+
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub enum AllOrNothingPhase {
+    #[default]
+    Inactive,
+    Picking {
+        original_winner: Player,
+        team_color: [u8; 3],
+        required_picks: usize,
+        selected_names: Vec<String>,
+    },
+    ActiveSpin {
+        original_winner: Player,
+        teammates: Vec<Player>,
+        team_color: [u8; 3],
+    },
+    Result {
+        original_winner: Player,
+        teammates: Vec<Player>,
+        team_color: [u8; 3],
+        outcome: AllOrNothingOutcome,
+    },
+    /// Follow-up spin for the 2nd winner after the team escaped; hides Alles oder nichts.
+    PendingSecondWinner { first_winner_name: String },
+}
+
+pub fn can_offer_all_or_nothing(remaining_active: usize) -> bool {
+    remaining_active > 1
+}
+
+pub fn required_teammate_count(remaining_active: usize) -> usize {
+    remaining_active.saturating_sub(1)
+}
+
+pub fn eligible_teammates<'a>(players: &'a [Player], roster: &SessionRoster) -> Vec<&'a Player> {
+    players
+        .iter()
+        .filter(|player| !player.is_active && !roster.initial_active.contains(&player.name))
+        .collect()
+}
+
+pub fn team_member_label(member: &Player, original_winner: &Player) -> String {
+    if member.name == original_winner.name {
+        member.name.clone()
+    } else {
+        format!("{} ({})", member.name, original_winner.name)
+    }
+}
+
+pub fn team_joined_names(winner: &Player, teammates: &[Player]) -> String {
+    std::iter::once(winner.name.as_str())
+        .chain(teammates.iter().map(|player| player.name.as_str()))
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 /// What a round should do for this many checked players.
@@ -140,7 +228,14 @@ impl PlayerList {
 
 #[cfg(test)]
 mod tests {
-    use super::{RoundAction, round_action};
+    use super::*;
+
+    fn player(name: &str, is_active: bool) -> Player {
+        Player {
+            name: name.into(),
+            is_active,
+        }
+    }
 
     #[test]
     fn zero_or_one_selected_player_does_not_spin() {
@@ -148,5 +243,47 @@ mod tests {
         assert_eq!(round_action(1), RoundAction::Award);
         assert_eq!(round_action(2), RoundAction::Spin);
         assert_eq!(round_action(8), RoundAction::Spin);
+    }
+
+    #[test]
+    fn all_or_nothing_requires_more_than_one_remaining_player() {
+        assert!(!can_offer_all_or_nothing(0));
+        assert!(!can_offer_all_or_nothing(1));
+        assert!(can_offer_all_or_nothing(2));
+        assert!(can_offer_all_or_nothing(5));
+        assert_eq!(required_teammate_count(2), 1);
+        assert_eq!(required_teammate_count(3), 2);
+        assert_eq!(required_teammate_count(4), 3);
+    }
+
+    #[test]
+    fn eligible_teammates_excludes_active_and_previously_selected_players() {
+        let mut list = PlayerList {
+            players: vec![
+                player("Dorian", true),
+                player("Jonas", true),
+                player("Kilian", true),
+                player("Adrian", false),
+                player("Daniel", false),
+            ],
+        };
+        let mut roster = SessionRoster::default();
+        roster.capture_from(&list);
+        // Simulate Dorian winning Round 1 and being deactivated.
+        list.players[0].is_active = false;
+
+        let eligible: Vec<&str> = eligible_teammates(&list.players, &roster)
+            .into_iter()
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(eligible, vec!["Adrian", "Daniel"]);
+    }
+
+    #[test]
+    fn team_member_label_formats_winner_and_picked_teammates() {
+        let winner = player("Dorian", true);
+        let picked = player("Adrian", false);
+        assert_eq!(team_member_label(&winner, &winner), "Dorian");
+        assert_eq!(team_member_label(&picked, &winner), "Adrian (Dorian)");
     }
 }
