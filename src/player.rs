@@ -152,12 +152,16 @@ impl PlayerList {
                     is_active: true,
                 },
                 Player {
-                    name: "Kilian".into(),
+                    name: "Tobias".into(),
                     is_active: true,
                 },
                 Player {
-                    name: "Tobias".into(),
+                    name: "Vivan".into(),
                     is_active: true,
+                },
+                Player {
+                    name: "Kilian".into(),
+                    is_active: false,
                 },
                 Player {
                     name: "Adrian".into(),
