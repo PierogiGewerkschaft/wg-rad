@@ -34,7 +34,9 @@
         padding: 0;
         width: 100%;
         height: 100%;
-        background-color: #000;
+        /* Same color as the bottom legend panel (LEGEND_PANEL_FILL in src/ui.rs): iOS Safari
+           shows page background below the canvas, behind its toolbar. */
+        background-color: #111115;
         overflow: hidden;
         overscroll-behavior-y: auto;
         position: fixed;

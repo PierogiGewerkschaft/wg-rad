@@ -17,10 +17,14 @@ pub const TOP_PANEL_HEIGHT: f32 = 100.0;
 const LEGEND_FONT_SIZE: f32 = 16.0;
 const LEGEND_MARGIN_TOP: f32 = 8.0;
 const LEGEND_MARGIN_X: f32 = 12.0;
+/// Opaque, and the same color as the page background in index.html (#111115): iOS Safari
+/// leaves a strip of page background below the canvas (behind its toolbar), which then reads
+/// as part of the legend panel instead of a black gap.
+const LEGEND_PANEL_FILL: egui::Color32 = egui::Color32::from_rgb(17, 17, 21);
 const VERSION_FONT_SIZE: f32 = 11.0;
-const VERSION_BOTTOM_OFFSET: f32 = 1.0;
+const VERSION_BOTTOM_OFFSET: f32 = 3.0;
 /// Bottom strip of the legend panel that holds the version label.
-const VERSION_STRIP_HEIGHT: f32 = 15.0;
+const VERSION_STRIP_HEIGHT: f32 = 24.0;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpinOverlaySet;
@@ -570,7 +574,7 @@ fn render_bottom_legend(ctx: &egui::Context, entries: &[WheelLegendEntry]) -> f3
     let screen = ctx.screen_rect();
     let max_content_height = legend_max_content_height(screen.width(), screen.height());
     let panel_frame = egui::Frame::none()
-        .fill(egui::Color32::from_rgba_unmultiplied(14, 14, 18, 225))
+        .fill(LEGEND_PANEL_FILL)
         .inner_margin(egui::Margin {
             left: LEGEND_MARGIN_X,
             right: LEGEND_MARGIN_X,
