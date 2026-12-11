@@ -1261,7 +1261,8 @@ mod tests {
 
     #[test]
     fn wheel_viewport_centers_between_top_and_bottom_panels() {
-        let (scale_no_bottom, y_no_bottom) = wheel_viewport_transform(800.0, 900.0, 100.0, 0.0, 0.95);
+        let (scale_no_bottom, y_no_bottom) =
+            wheel_viewport_transform(800.0, 900.0, 100.0, 0.0, 0.95);
         assert!((y_no_bottom - (-50.0)).abs() < 1e-4);
 
         let (scale_equal, y_equal) = wheel_viewport_transform(800.0, 900.0, 100.0, 100.0, 0.95);

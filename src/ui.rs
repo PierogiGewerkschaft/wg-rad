@@ -15,6 +15,12 @@ use kira::{AudioManager, AudioManagerSettings, DefaultBackend};
 
 pub const TOP_PANEL_HEIGHT: f32 = 100.0;
 const LEGEND_FONT_SIZE: f32 = 16.0;
+const LEGEND_MARGIN_TOP: f32 = 8.0;
+const LEGEND_MARGIN_X: f32 = 12.0;
+const VERSION_FONT_SIZE: f32 = 11.0;
+const VERSION_BOTTOM_OFFSET: f32 = 1.0;
+/// Bottom strip of the legend panel that holds the version label.
+const VERSION_STRIP_HEIGHT: f32 = 15.0;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SpinOverlaySet;
@@ -515,7 +521,7 @@ const LEGEND_PILL_PAD_X: f32 = 11.0;
 const LEGEND_PILL_PAD_Y: f32 = 6.0;
 const LEGEND_SWATCH_GAP: f32 = 8.0;
 const LEGEND_PILL_GAP_X: f32 = 8.0;
-const LEGEND_PILL_GAP_Y: f32 = 8.0;
+const LEGEND_PILL_GAP_Y: f32 = 6.0;
 
 fn pack_legend_rows(item_widths: &[f32], max_row_width: f32, gap_x: f32) -> Vec<Vec<usize>> {
     let mut rows: Vec<Vec<usize>> = Vec::new();
@@ -543,94 +549,114 @@ fn pack_legend_rows(item_widths: &[f32], max_row_width: f32, gap_x: f32) -> Vec<
     rows
 }
 
+/// How tall the legend's pill area may grow before it scrolls. On portrait phones the wheel
+/// is limited by the screen width, so the height below it is free: the legend may take all of
+/// it. It always gets at least a third of the screen (the wheel shrinks for that), but never
+/// more than half, so the wheel stays the main thing on screen.
+fn legend_max_content_height(screen_width: f32, screen_height: f32) -> f32 {
+    let free_below_wheel =
+        screen_height - TOP_PANEL_HEIGHT - screen_width - LEGEND_MARGIN_TOP - VERSION_STRIP_HEIGHT;
+    free_below_wheel
+        .max(screen_height * 0.33)
+        .min(screen_height * 0.5)
+        .max(64.0)
+}
+
 fn render_bottom_legend(ctx: &egui::Context, entries: &[WheelLegendEntry]) -> f32 {
     if entries.is_empty() {
         return 0.0;
     }
 
-    let screen_height = ctx.screen_rect().height();
-    let max_content_height = (screen_height * 0.25).clamp(64.0, 180.0);
+    let screen = ctx.screen_rect();
+    let max_content_height = legend_max_content_height(screen.width(), screen.height());
     let panel_frame = egui::Frame::none()
         .fill(egui::Color32::from_rgba_unmultiplied(14, 14, 18, 225))
         .inner_margin(egui::Margin {
-            left: 16.0,
-            right: 16.0,
-            top: 10.0,
-            bottom: 20.0,
+            left: LEGEND_MARGIN_X,
+            right: LEGEND_MARGIN_X,
+            top: LEGEND_MARGIN_TOP,
+            // Only the strip the centered version label needs; no extra gap for the
+            // rounded corners, the centered label stays clear of them.
+            bottom: VERSION_STRIP_HEIGHT,
         });
+
+    // Lay the pills out before the panel exists: egui sizes a bottom panel from its height in
+    // the previous frame and a ScrollArea never grows past that, so the panel must be told
+    // its height up front or it stays stuck at whatever it measured first.
+    let available_width = (screen.width() - LEGEND_MARGIN_X * 2.0).max(80.0);
+    let pill_chrome_width =
+        LEGEND_PILL_PAD_X * 2.0 + LEGEND_SWATCH_RADIUS * 2.0 + LEGEND_SWATCH_GAP + 1.0;
+    let max_text_width = (available_width - pill_chrome_width).max(40.0);
+    let font_id = egui::FontId::proportional(LEGEND_FONT_SIZE);
+    let text_color = egui::Color32::from_rgb(235, 235, 242);
+    let plus_color = egui::Color32::from_rgb(175, 175, 190);
+
+    let mut pills = Vec::with_capacity(entries.len());
+    let mut widths = Vec::with_capacity(entries.len());
+
+    for entry in entries {
+        let mut job = egui::text::LayoutJob {
+            wrap: egui::text::TextWrapping {
+                max_width: max_text_width,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if entry.is_team {
+            let mut parts = entry.label.split(" + ").peekable();
+            while let Some(part) = parts.next() {
+                job.append(
+                    part,
+                    0.0,
+                    egui::TextFormat::simple(font_id.clone(), text_color),
+                );
+                if parts.peek().is_some() {
+                    job.append(
+                        " + ",
+                        0.0,
+                        egui::TextFormat::simple(font_id.clone(), plus_color),
+                    );
+                }
+            }
+        } else {
+            job.append(
+                &entry.label,
+                0.0,
+                egui::TextFormat::simple(font_id.clone(), text_color),
+            );
+        }
+
+        let galley = ctx.fonts(|fonts| fonts.layout_job(job));
+        let width = (galley.size().x + pill_chrome_width).min(available_width);
+        let height = galley.size().y.max(LEGEND_SWATCH_RADIUS * 2.0) + LEGEND_PILL_PAD_Y * 2.0;
+        widths.push(width);
+        pills.push((entry, galley, width, height));
+    }
+
+    let rows = pack_legend_rows(&widths, available_width, LEGEND_PILL_GAP_X);
+    let row_heights: Vec<f32> = rows
+        .iter()
+        .map(|row| row.iter().map(|&idx| pills[idx].3).fold(0.0_f32, f32::max))
+        .collect();
+    let content_height = row_heights.iter().sum::<f32>()
+        + LEGEND_PILL_GAP_Y * row_heights.len().saturating_sub(1) as f32;
+    let shown_content_height = content_height.min(max_content_height);
 
     let response = egui::TopBottomPanel::bottom("wheel_legend")
         .resizable(false)
         .show_separator_line(false)
         .frame(panel_frame)
+        .exact_height(shown_content_height + LEGEND_MARGIN_TOP + VERSION_STRIP_HEIGHT)
         .show(ctx, |ui| {
             egui::ScrollArea::vertical()
-                .max_height(max_content_height)
+                .max_height(shown_content_height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    let available_width = ui.available_width().max(80.0);
-                    let pill_chrome_width = LEGEND_PILL_PAD_X * 2.0
-                        + LEGEND_SWATCH_RADIUS * 2.0
-                        + LEGEND_SWATCH_GAP
-                        + 1.0;
-                    let max_text_width = (available_width - pill_chrome_width).max(40.0);
-                    let font_id = egui::FontId::proportional(LEGEND_FONT_SIZE);
-                    let text_color = egui::Color32::from_rgb(235, 235, 242);
-                    let plus_color = egui::Color32::from_rgb(175, 175, 190);
-
-                    let mut pills = Vec::with_capacity(entries.len());
-                    let mut widths = Vec::with_capacity(entries.len());
-
-                    for entry in entries {
-                        let mut job = egui::text::LayoutJob {
-                            wrap: egui::text::TextWrapping {
-                                max_width: max_text_width,
-                                ..Default::default()
-                            },
-                            ..Default::default()
-                        };
-                        if entry.is_team {
-                            let mut parts = entry.label.split(" + ").peekable();
-                            while let Some(part) = parts.next() {
-                                job.append(
-                                    part,
-                                    0.0,
-                                    egui::TextFormat::simple(font_id.clone(), text_color),
-                                );
-                                if parts.peek().is_some() {
-                                    job.append(
-                                        " + ",
-                                        0.0,
-                                        egui::TextFormat::simple(font_id.clone(), plus_color),
-                                    );
-                                }
-                            }
-                        } else {
-                            job.append(
-                                &entry.label,
-                                0.0,
-                                egui::TextFormat::simple(font_id.clone(), text_color),
-                            );
-                        }
-
-                        let galley = ui.fonts(|fonts| fonts.layout_job(job));
-                        let width = (galley.size().x + pill_chrome_width).min(available_width);
-                        let height = galley.size().y.max(LEGEND_SWATCH_RADIUS * 2.0)
-                            + LEGEND_PILL_PAD_Y * 2.0;
-                        widths.push(width);
-                        pills.push((entry, galley, width, height));
-                    }
-
-                    let rows = pack_legend_rows(&widths, available_width, LEGEND_PILL_GAP_X);
                     ui.spacing_mut().item_spacing.y = LEGEND_PILL_GAP_Y;
 
-                    for row in rows {
+                    for (row, row_height) in rows.into_iter().zip(row_heights) {
                         let row_width: f32 = row.iter().map(|&idx| pills[idx].2).sum::<f32>()
                             + LEGEND_PILL_GAP_X * row.len().saturating_sub(1) as f32;
-                        let row_height = row
-                            .iter()
-                            .map(|&idx| pills[idx].3)
-                            .fold(0.0_f32, f32::max);
 
                         let (row_rect, _) = ui.allocate_exact_size(
                             egui::vec2(available_width, row_height),
@@ -1512,12 +1538,21 @@ fn render_version_overlay(mut contexts: EguiContexts, app_config: Res<AppConfig>
     let ctx = contexts.ctx_mut();
 
     egui::Area::new(Id::new("version_overlay_area"))
-        .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-7.50, -5.0))
+        // Centered, so it stays clear of the rounded display corners and can sit at the very
+        // bottom edge. The bottom legend reserves exactly this strip (VERSION_STRIP_HEIGHT).
+        .anchor(
+            egui::Align2::CENTER_BOTTOM,
+            egui::vec2(0.0, -VERSION_BOTTOM_OFFSET),
+        )
+        .interactable(false)
         .show(ctx, |ui| {
-            ui.label(
-                egui::RichText::new(&app_config.version_text)
-                    .size(12.0)
-                    .color(egui::Color32::from_gray(150)),
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&app_config.version_text)
+                        .size(VERSION_FONT_SIZE)
+                        .color(egui::Color32::from_gray(150)),
+                )
+                .wrap_mode(egui::TextWrapMode::Extend),
             );
         });
 }
@@ -1536,5 +1571,18 @@ mod tests {
 
         let oversize = pack_legend_rows(&[260.0, 90.0], 200.0, 8.0);
         assert_eq!(oversize, vec![vec![0], vec![1]]);
+    }
+
+    #[test]
+    fn legend_uses_height_below_width_limited_wheel() {
+        // Tall phone: everything below the square wheel area is available.
+        let tall = legend_max_content_height(390.0, 844.0);
+        assert_eq!(
+            tall,
+            844.0 - TOP_PANEL_HEIGHT - 390.0 - LEGEND_MARGIN_TOP - VERSION_STRIP_HEIGHT
+        );
+        // Landscape / short screens still get a third, never more than half.
+        assert_eq!(legend_max_content_height(1000.0, 600.0), 600.0 * 0.33);
+        assert_eq!(legend_max_content_height(320.0, 2000.0), 1000.0);
     }
 }

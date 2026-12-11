@@ -55,11 +55,48 @@
         outline: none;
         -webkit-tap-highlight-color: transparent;
       }
+
+      /* Phones are portrait only. iOS has no orientation lock, and Android only locks in
+         some modes, so a phone held sideways gets this cover instead of a squashed wheel.
+         Phones in landscape are touch devices at most ~500px tall; tablets (>=600px) and
+         laptops (fine pointer) never match, so they keep landscape. */
+      #rotate-hint {
+        display: none;
+      }
+
+      @media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+        #rotate-hint {
+          display: flex;
+          position: fixed;
+          inset: 0;
+          z-index: 10;
+          flex-direction: column;
+          align-items: center;
+          justify-content: center;
+          gap: 12px;
+          background-color: #000;
+          color: #f0f0f5;
+          font-family: system-ui, -apple-system, sans-serif;
+          font-size: 20px;
+          font-weight: 600;
+          text-align: center;
+          touch-action: none;
+        }
+
+        #rotate-hint .icon {
+          font-size: 48px;
+          line-height: 1;
+        }
+      }
     </style>
   </head>
   <body>
     <div id="game-container">
       <canvas id="game-canvas"></canvas>
+    </div>
+    <div id="rotate-hint" aria-live="polite">
+      <div class="icon">📱↻</div>
+      <div>Please rotate your phone to portrait</div>
     </div>
     <script>
       // The first AudioContext of a page starts the browser's audio stack, which stalls
@@ -83,6 +120,19 @@
             });
         });
       }
+
+      // Where the browser allows it (Android, mostly in installed/fullscreen mode), lock
+      // phones to portrait. Tablets are excluded by their smaller screen side; elsewhere the
+      // call is rejected and the #rotate-hint cover handles a sideways phone.
+      (function lockPhonePortrait() {
+        const isPhone =
+          window.matchMedia("(pointer: coarse)").matches &&
+          Math.min(screen.width, screen.height) < 600;
+        if (!isPhone || !screen.orientation || !screen.orientation.lock) return;
+        const tryLock = () => screen.orientation.lock("portrait").catch(() => {});
+        tryLock();
+        document.addEventListener("fullscreenchange", tryLock);
+      })();
 
       (async function requestWakeLock() {
         if ("wakeLock" in navigator) {
