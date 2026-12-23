@@ -1,8 +1,8 @@
 {
   "name": "WG-Rad",
   "short_name": "WG-Rad",
-  "start_url": "/WG-Rad/",
-  "scope": "/WG-Rad/",
+  "start_url": "/wg-rad/",
+  "scope": "/wg-rad/",
   "display": "standalone",
   "background_color": "#000000",
   "theme_color": "#000000",
