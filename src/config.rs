@@ -71,7 +71,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            version_text: "v0.1.20".to_string(),
+            version_text: "v0.1.21".to_string(),
         }
     }
 }
