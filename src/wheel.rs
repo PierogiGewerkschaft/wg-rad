@@ -83,6 +83,8 @@ pub struct WheelState {
     pub rotation: f32,
     pub is_party_mode: bool,
     pub last_slice_idx: Option<usize>,
+    /// Halves after every respin. Lives on the wheel so each new spin starts fresh.
+    pub respin_chance_per_sec: f64,
 }
 
 #[derive(Clone, Debug)]
@@ -627,7 +629,7 @@ fn spawn_wheel(
     mut wheel_legend: ResMut<WheelLegend>,
     mut burst: EventWriter<ParticleEvent>,
     mut debug_info: ResMut<WheelDebugInfo>,
-    _config: Res<WheelConfig>,
+    config: Res<WheelConfig>,
 ) {
     let active_players: Vec<_> = player_list
         .players
@@ -786,6 +788,7 @@ fn spawn_wheel(
                 rotation: 0.0,
                 is_party_mode: is_party,
                 last_slice_idx: None,
+                respin_chance_per_sec: config.respin_base_chance_per_sec,
             },
             WheelSlices { slices },
             MaterialMesh2dBundle {
@@ -827,6 +830,17 @@ fn spawn_wheel(
 #[derive(Component)]
 struct WheelPointer;
 
+/// The slice under `angle`. Falls back to the last slice, because the summed slice angles can
+/// end a rounding error short of a full turn, and a wheel stopping there would never finish.
+fn slice_at(slices: &[WheelSlice], angle: f32) -> Option<&WheelSlice> {
+    slices
+        .iter()
+        .find(|slice| {
+            angle >= slice.start_offset && angle < slice.start_offset + slice.current_angle
+        })
+        .or_else(|| slices.last())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn rotate_wheel(
     time: Res<Time>,
@@ -836,7 +850,7 @@ fn rotate_wheel(
     mut winner: ResMut<Winner>,
     mut aon_phase: ResMut<AllOrNothingPhase>,
     mut current_player: ResMut<CurrentPlayer>,
-    mut config: ResMut<WheelConfig>,
+    config: Res<WheelConfig>,
     audio_data: Res<AudioData>,
     mut engine: Option<ResMut<AudioEngine>>,
     mut commands: Commands,
@@ -872,62 +886,57 @@ fn rotate_wheel(
     }
 
     let mut current_idx = None;
-    for slice in &wheel_slices.slices {
-        if local_ptr >= slice.start_offset && local_ptr < slice.start_offset + slice.current_angle {
-            current_idx = Some(slice.index);
-            if wheel.last_slice_idx != current_idx {
-                current_player.name = slice.owner.display_name().to_owned();
-                current_player.color = slice.color;
-            }
-            if wheel.velocity <= 0.0 {
-                match aon_phase.clone() {
-                    AllOrNothingPhase::ActiveSpin {
-                        original_winner,
-                        teammates,
-                        team_color,
-                    } => match &slice.owner {
-                        SliceOwner::TeamMember { display_label } => {
-                            winner.player = Some(original_winner.clone());
-                            winner.spin_color = team_color;
-                            *aon_phase = AllOrNothingPhase::Result {
-                                original_winner,
-                                teammates,
-                                team_color,
-                                outcome: AllOrNothingOutcome::TeamSelected {
-                                    landed_label: display_label.clone(),
-                                },
-                            };
-                        }
-                        SliceOwner::Player(player) => {
-                            winner.player = Some(player.clone());
-                            winner.spin_color = color_to_rgb_u8(slice.color);
-                            *aon_phase = AllOrNothingPhase::Result {
-                                original_winner,
-                                teammates,
-                                team_color,
-                                outcome: AllOrNothingOutcome::RemainingPlayerSelected(
-                                    player.clone(),
-                                ),
-                            };
-                        }
-                    },
-                    _ => {
-                        if let SliceOwner::Player(player) = &slice.owner {
-                            winner.player = Some(player.clone());
-                            winner.spin_color = color_to_rgb_u8(slice.color);
-                        }
+    if let Some(slice) = slice_at(&wheel_slices.slices, local_ptr) {
+        current_idx = Some(slice.index);
+        if wheel.last_slice_idx != current_idx {
+            current_player.name = slice.owner.display_name().to_owned();
+            current_player.color = slice.color;
+        }
+        if wheel.velocity <= 0.0 {
+            match aon_phase.clone() {
+                AllOrNothingPhase::ActiveSpin {
+                    original_winner,
+                    teammates,
+                    team_color,
+                } => match &slice.owner {
+                    SliceOwner::TeamMember { display_label } => {
+                        winner.player = Some(original_winner.clone());
+                        winner.spin_color = team_color;
+                        *aon_phase = AllOrNothingPhase::Result {
+                            original_winner,
+                            teammates,
+                            team_color,
+                            outcome: AllOrNothingOutcome::TeamSelected {
+                                landed_label: display_label.clone(),
+                            },
+                        };
+                    }
+                    SliceOwner::Player(player) => {
+                        winner.player = Some(player.clone());
+                        winner.spin_color = color_to_rgb_u8(slice.color);
+                        *aon_phase = AllOrNothingPhase::Result {
+                            original_winner,
+                            teammates,
+                            team_color,
+                            outcome: AllOrNothingOutcome::RemainingPlayerSelected(player.clone()),
+                        };
+                    }
+                },
+                _ => {
+                    if let SliceOwner::Player(player) = &slice.owner {
+                        winner.player = Some(player.clone());
+                        winner.spin_color = color_to_rgb_u8(slice.color);
                     }
                 }
-                match *state.get() {
-                    AppState::SpinningParty => {
-                        respin_events.send(ParticleEvent);
-                        next_state.set(AppState::ResultParty)
-                    }
-                    AppState::SpinningNormal => next_state.set(AppState::ResultNormal),
-                    _ => panic!("Weird state in rotate_wheel"),
-                }
             }
-            break;
+            match *state.get() {
+                AppState::SpinningParty => {
+                    respin_events.send(ParticleEvent);
+                    next_state.set(AppState::ResultParty)
+                }
+                AppState::SpinningNormal => next_state.set(AppState::ResultNormal),
+                _ => panic!("Weird state in rotate_wheel"),
+            }
         }
     }
     if wheel.last_slice_idx != current_idx {
@@ -938,12 +947,12 @@ fn rotate_wheel(
     }
     if wheel.is_party_mode && wheel.velocity > 0.0 {
         let mut rng = rand::thread_rng();
-        let mut chance = config.respin_base_chance_per_sec * time.delta_seconds() as f64;
+        let mut chance = wheel.respin_chance_per_sec * time.delta_seconds() as f64;
         if is_dramatic_finish {
             chance *= config.respin_dramatic_chance_multiplier;
         }
         if rng.gen_bool(chance.clamp(0.0, 1.0)) {
-            config.respin_base_chance_per_sec /= 2.0;
+            wheel.respin_chance_per_sec /= 2.0;
             wheel.velocity += rng.gen_range(config.respin_boost_min..config.respin_boost_max);
             play_respin(&audio_data, &mut engine);
             respin_events.send(ParticleEvent);
@@ -1089,6 +1098,31 @@ mod tests {
             start_offset: offset,
             color: Color::WHITE,
         }
+    }
+
+    #[test]
+    fn pointer_past_the_last_slice_still_lands_on_a_slice() {
+        let mut slices: Vec<WheelSlice> = (0..2)
+            .map(|index| WheelSlice {
+                index,
+                group_id: index.to_string(),
+                owner: SliceOwner::Player(Player {
+                    name: index.to_string(),
+                    is_active: true,
+                }),
+                base_angle: PI,
+                player_total_angle: PI,
+                current_angle: PI,
+                start_offset: index as f32 * PI,
+                color: Color::WHITE,
+            })
+            .collect();
+        assert_eq!(slice_at(&slices, 0.0).unwrap().index, 0);
+        assert_eq!(slice_at(&slices, PI).unwrap().index, 1);
+
+        slices[1].current_angle -= 0.001;
+        assert_eq!(slice_at(&slices, PI * 2.0 - 0.0001).unwrap().index, 1);
+        assert!(slice_at(&[], 0.0).is_none());
     }
 
     #[test]
