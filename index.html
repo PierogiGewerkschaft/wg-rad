@@ -71,6 +71,15 @@
         -webkit-tap-highlight-color: transparent;
       }
 
+      /* Loading screen: a wheel like the one in the game fills up while downloading, spins
+         while the app starts and zooms out into the menu. */
+
+      /* Fira Sans Bold as in the menu, only with the characters "WG-Rad 0123456789%". */
+      @font-face {
+        font-family: "Loading Title";
+        src: url("data:font/woff;base64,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") format("woff");
+      }
+
       #loading {
         position: fixed;
         inset: 0;
@@ -79,43 +88,95 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 18px;
-        background-color: #111115;
+        gap: 20px;
+        /* Bevy's background color, so the menu appears without a jump. */
+        background-color: #2b2c2f;
         color: #f0f0f5;
         font-family: system-ui, -apple-system, sans-serif;
         text-align: center;
-        transition: opacity 0.25s;
-      }
-
-      #loading.done {
-        opacity: 0;
-        pointer-events: none;
-      }
-
-      #loading img {
-        width: 128px;
-        height: 128px;
+        transition: opacity 0.35s ease-in;
       }
 
       #loading h1 {
         margin: 0;
-        font-size: 28px;
+        font:
+          700 32px "Loading Title",
+          system-ui,
+          sans-serif;
       }
 
-      #loading-track {
-        width: min(240px, 70vw);
-        height: 8px;
-        border-radius: 4px;
-        background-color: #2c2c33;
-        overflow: hidden;
+      #loading-wheel {
+        position: relative;
+        width: min(60vw, 40vh, 260px);
+        aspect-ratio: 1;
+        margin-top: 20px;
+        transition: transform 0.35s ease-in;
       }
 
-      #loading-bar {
-        width: 100%;
-        height: 100%;
-        background-color: #2980b9;
-        transform: scaleX(0);
-        transform-origin: left;
+      /* The pointer */
+      #loading-wheel::before {
+        content: "";
+        position: absolute;
+        bottom: calc(100% + 1px);
+        left: 50%;
+        width: 22px;
+        height: 18px;
+        background-color: #fff;
+        clip-path: polygon(0 0, 100% 0, 50% 100%);
+        transform: translateX(-50%);
+      }
+
+      #loading-slices {
+        position: absolute;
+        inset: 0;
+        will-change: transform;
+      }
+
+      /* A dimmed wheel, and on top the same one in full color up to --progress. */
+      #loading-slices::before,
+      #loading-slices::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: 50%;
+        background: conic-gradient(
+          hsl(205 85% 60%) 0% 9%,
+          hsl(28 85% 60%) 9% 15%,
+          hsl(290 85% 60%) 15% 25%,
+          hsl(95 85% 60%) 25% 32%,
+          hsl(350 85% 60%) 32% 40%,
+          hsl(175 85% 60%) 40% 50%,
+          hsl(205 85% 60%) 50% 57%,
+          hsl(28 85% 60%) 57% 66%,
+          hsl(290 85% 60%) 66% 72%,
+          hsl(95 85% 60%) 72% 82%,
+          hsl(350 85% 60%) 82% 90%,
+          hsl(175 85% 60%) 90% 100%
+        );
+      }
+
+      #loading-slices::before {
+        opacity: 0.16;
+      }
+
+      #loading-slices::after {
+        --filled: conic-gradient(#000 var(--progress, 0%), transparent 0);
+        -webkit-mask-image: var(--filled);
+        mask-image: var(--filled);
+      }
+
+      #loading-percent {
+        position: absolute;
+        inset: 32%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 50%;
+        background-color: #2b2c2f;
+        font:
+          700 22px "Loading Title",
+          system-ui,
+          sans-serif;
       }
 
       #loading-text {
@@ -124,35 +185,77 @@
         color: #b4b4be;
         font-size: 16px;
         line-height: 1.4;
+        transition: opacity 0.2s;
       }
 
       #loading-error {
         max-width: 80vw;
-        color: #7d7d88;
+        color: #8d8d98;
         font-size: 12px;
         overflow-wrap: anywhere;
       }
 
-      /* Starting the wasm blocks the main thread; transform animations keep running. */
-      #loading.starting img {
-        animation: loading-pulse 1s ease-in-out infinite alternate;
+      /* Starting the wasm blocks the main thread. The wheel only keeps spinning meanwhile if
+         this is a single animation: with a second one chained to it, Chromium stops both.
+         It speeds up for 0.8s (half a turn), then does a steady 1.25 turns per second. */
+      #loading.starting #loading-slices {
+        animation: loading-spin 60s infinite;
       }
 
-      @keyframes loading-pulse {
-        to {
-          transform: scale(1.08);
+      @keyframes loading-spin {
+        0% {
+          transform: rotate(0deg);
+          animation-timing-function: cubic-bezier(0.33, 0, 0.67, 0.33);
         }
+        1.3333% {
+          transform: rotate(180deg);
+          animation-timing-function: linear;
+        }
+        100% {
+          transform: rotate(26820deg);
+        }
+      }
+
+      /* Everything is stored already, so there is no progress to show. */
+      #loading.cached #loading-percent,
+      #loading.cached #loading-text {
+        visibility: hidden;
+      }
+
+      #loading.done {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #loading.done #loading-wheel {
+        transform: scale(1.5);
+      }
+
+      /* Gone before the menu shows through, so no text overlaps. */
+      #loading.done h1,
+      #loading.done #loading-text,
+      #loading.done #loading-percent {
+        opacity: 0 !important;
+        transition: opacity 0.08s;
+      }
+
+      #loading.failed #loading-slices {
+        opacity: 0.35;
+      }
+
+      #loading.failed #loading-percent,
+      #loading:not(.failed) button {
+        display: none;
       }
 
       @media (prefers-reduced-motion: reduce) {
-        #loading.starting img {
+        #loading.starting #loading-slices {
           animation: none;
         }
-      }
 
-      #loading.failed #loading-track,
-      #loading:not(.failed) button {
-        display: none;
+        #loading.done #loading-wheel {
+          transform: none;
+        }
       }
 
       #update {
@@ -226,12 +329,14 @@
       <div>Please rotate your phone to portrait</div>
     </div>
     <div id="loading">
-      <img src="icon-192.png" alt="" />
+      <div id="loading-wheel" role="progressbar" aria-label="Loading WG-Rad">
+        <div id="loading-slices"></div>
+        <div id="loading-percent"></div>
+      </div>
       <h1>WG-Rad</h1>
-      <div id="loading-track"><div id="loading-bar"></div></div>
-      <div id="loading-text" role="status">Loading…</div>
+      <div id="loading-text" aria-hidden="true"></div>
       <button type="button" onclick="location.reload()">Try again</button>
-      <div id="loading-error"></div>
+      <div id="loading-error" role="alert"></div>
     </div>
     <div id="update" role="status" hidden>
       <button type="button" id="update-apply">New version – tap to reload</button>
@@ -244,9 +349,42 @@
         // the server only announces the compressed size.
         const wasmSize = Number("__WASM_SIZE__");
         const root = document.getElementById("loading");
-        const bar = document.getElementById("loading-bar");
+        const wheel = document.getElementById("loading-wheel");
+        const percent = document.getElementById("loading-percent");
         const text = document.getElementById("loading-text");
         let finished = false;
+
+        const lines = [
+          "Shuffling the flatmates…",
+          "Oiling the wheel…",
+          "Nobody is rigging anything…",
+          "Hiding the dirty dishes…",
+          "Asking who finished the milk…",
+          "Practising innocent faces…",
+          "Counting the slices twice…",
+        ].sort(() => Math.random() - 0.5);
+        text.textContent = lines[0];
+        let line = 0;
+        const lineTimer = setInterval(() => {
+          text.style.opacity = 0;
+          setTimeout(() => {
+            if (finished) return;
+            text.textContent = lines[++line % lines.length];
+            text.style.opacity = 1;
+          }, 200);
+        }, 2400);
+
+        function showProgress(fraction) {
+          const value = `${Math.round(fraction * 100)}%`;
+          wheel.style.setProperty("--progress", value);
+          wheel.setAttribute("aria-valuenow", parseInt(value));
+          percent.textContent = value;
+        }
+
+        // A page that starts through the service worker has every file on the device already.
+        const cached = Boolean(navigator.serviceWorker?.controller);
+        showProgress(cached ? 1 : 0);
+        if (cached) root.className = "cached starting";
 
         // Most failed starts are gone after a reload (a deploy in progress, the previous page
         // still holding memory), so do that once before bothering anyone.
@@ -268,7 +406,10 @@
           finished = true;
           console.error("Start failed:", error);
           if (retryOnce()) return;
+          clearInterval(lineTimer);
           root.className = "failed";
+          text.removeAttribute("aria-hidden");
+          text.style.opacity = 1;
           document.getElementById("loading-error").textContent = String(error).slice(0, 200);
           text.textContent = navigator.onLine
             ? "WG-Rad could not be started."
@@ -286,15 +427,12 @@
 
         return {
           progress(current, total) {
-            const fraction = Math.min(current / (wasmSize || total || Infinity), 1);
-            bar.style.transform = `scaleX(${fraction})`;
-            text.textContent = `Loading… ${Math.round(fraction * 100)} %`;
+            if (!cached) showProgress(Math.min(current / (wasmSize || total || Infinity), 1));
           },
           starting() {
             if (finished) return;
-            bar.style.transform = "scaleX(1)";
+            showProgress(1);
             root.classList.add("starting");
-            text.textContent = "Starting…";
           },
           fail,
           done() {
@@ -304,8 +442,10 @@
             } catch {}
             window.removeEventListener("error", onError, true);
             window.removeEventListener("unhandledrejection", onRejection);
-            root.className = "done";
-            setTimeout(() => root.remove(), 400);
+            clearInterval(lineTimer);
+            // Added to the other classes: the wheel keeps spinning while it fades.
+            root.classList.add("done");
+            setTimeout(() => root.remove(), 450);
           },
         };
       })();
