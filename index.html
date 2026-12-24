@@ -335,7 +335,7 @@
       </div>
       <h1>WG-Rad</h1>
       <div id="loading-text" aria-hidden="true"></div>
-      <button type="button" onclick="location.reload()">Try again</button>
+      <button type="button" onclick="startFresh()">Try again</button>
       <div id="loading-error" role="alert"></div>
     </div>
     <div id="update" role="status" hidden>
@@ -517,13 +517,18 @@
         }
       })();
 
-      // "Force Update" in the menu: drop everything stored except the players.
-      window.forceUpdate = async () => {
+      // "Try again" on the error screen, where a plain reload has failed already: drop every
+      // stored file, but not the players, and download the app again. Without a connection to
+      // the server the stored files are all there is, so keep them and only reload.
+      window.startFresh = async () => {
         try {
-          const registration = await navigator.serviceWorker?.getRegistration();
-          await registration?.unregister();
-          for (const name of await caches.keys()) {
-            if (name.startsWith("gluecksrad-")) await caches.delete(name);
+          const { ok } = await fetch("./sw.js", { cache: "no-store" });
+          if (ok) {
+            const registration = await navigator.serviceWorker?.getRegistration();
+            await registration?.unregister();
+            for (const name of await caches.keys()) {
+              if (name.startsWith("gluecksrad-")) await caches.delete(name);
+            }
           }
         } finally {
           location.reload();

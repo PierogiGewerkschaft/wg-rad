@@ -517,25 +517,6 @@ fn render_menu(
 
                 ui.visuals_mut().override_text_color = Some(egui::Color32::GRAY);
                 ui.checkbox(&mut debug_settings.enabled, "Enable FPS / Debug Overlay");
-
-                #[cfg(target_arch = "wasm32")]
-                {
-                    ui.add_space(8.0);
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("🔄 Force Update")
-                                    .size(14.0)
-                                    .color(egui::Color32::GRAY),
-                            )
-                            .fill(egui::Color32::TRANSPARENT)
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        let _ = js_sys::eval("window.forceUpdate()");
-                    }
-                }
             });
         });
 }
