@@ -6,3 +6,8 @@ filehash = false
 [serve]
 port = 8080
 open = true
+
+[[hooks]]
+stage = "post_build"
+command = "python3"
+command_arguments = ["scripts/stamp-build.py"]

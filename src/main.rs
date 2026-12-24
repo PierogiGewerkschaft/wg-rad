@@ -16,8 +16,8 @@ use bevy_egui::{EguiContexts, egui};
 use state::AppState;
 
 fn main() {
-    App::new()
-        .insert_resource(Msaa::Sample4)
+    let mut app = App::new();
+    app.insert_resource(Msaa::Sample4)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "WG-Rad".into(),
@@ -42,9 +42,11 @@ fn main() {
             ui::UiPlugin,
             wheel::WheelPlugin,
         ))
-        .add_systems(Startup, (setup_camera, configure_egui_fonts))
-        // .add_systems(Startup, simulate_wheel_stats)
-        .run();
+        .add_systems(Startup, (setup_camera, configure_egui_fonts));
+    // app.add_systems(Startup, simulate_wheel_stats);
+    #[cfg(target_arch = "wasm32")]
+    app.add_systems(Update, hide_loading_screen);
+    app.run();
 }
 
 fn setup_camera(mut commands: Commands) {
@@ -79,4 +81,17 @@ pub fn configure_egui_fonts(mut contexts: EguiContexts) {
     monospace.insert(1, "noto_emoji".to_owned());
 
     contexts.ctx_mut().set_fonts(fonts);
+}
+
+/// Removes the loading screen of index.html once the menu is drawn and the pipeline warm-up in
+/// wheel.rs is through, so its stutter stays hidden.
+#[cfg(target_arch = "wasm32")]
+fn hide_loading_screen(mut frames: Local<u32>) {
+    const READY_FRAME: u32 = 8;
+    if *frames <= READY_FRAME {
+        *frames += 1;
+        if *frames == READY_FRAME {
+            let _ = js_sys::eval("window.loadingScreen.done()");
+        }
+    }
 }

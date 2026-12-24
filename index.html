@@ -15,16 +15,21 @@
     />
     <meta name="apple-mobile-web-app-title" content="WG-Rad" />
     <link rel="icon" href="favicon.ico" sizes="48x48" />
-    <link rel="icon" href="favicon.svg" sizes="any" type="image/svg+xml" />
+    <link rel="icon" href="icon-192.png" sizes="192x192" type="image/png" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
 
     <link data-trunk rel="copy-file" href="manifest.json" />
     <link data-trunk rel="copy-file" href="sw.js" />
     <link data-trunk rel="copy-file" href="apple-touch-icon.png" />
     <link data-trunk rel="copy-file" href="favicon.ico" />
-    <link data-trunk rel="copy-file" href="favicon.svg" />
+    <link data-trunk rel="copy-file" href="icon-192.png" />
     <link data-trunk rel="copy-file" href="icon.png" />
     <link data-trunk rel="copy-dir" href="assets" />
+    <link
+      data-trunk
+      rel="rust"
+      data-initializer="initializer.mjs"
+    />
 
     <link rel="manifest" href="manifest.json" />
     <style>
@@ -56,6 +61,111 @@
         display: block;
         outline: none;
         -webkit-tap-highlight-color: transparent;
+      }
+
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background-color: #111115;
+        color: #f0f0f5;
+        font-family: system-ui, -apple-system, sans-serif;
+        text-align: center;
+        transition: opacity 0.25s;
+      }
+
+      #loading.done {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #loading img {
+        width: 128px;
+        height: 128px;
+      }
+
+      #loading h1 {
+        margin: 0;
+        font-size: 28px;
+      }
+
+      #loading-track {
+        width: min(240px, 70vw);
+        height: 8px;
+        border-radius: 4px;
+        background-color: #2c2c33;
+        overflow: hidden;
+      }
+
+      #loading-bar {
+        width: 100%;
+        height: 100%;
+        background-color: #2980b9;
+        transform: scaleX(0);
+        transform-origin: left;
+      }
+
+      #loading-text {
+        max-width: 80vw;
+        min-height: 1.4em;
+        color: #b4b4be;
+        font-size: 16px;
+        line-height: 1.4;
+      }
+
+      /* Starting the wasm blocks the main thread; transform animations keep running. */
+      #loading.starting img {
+        animation: loading-pulse 1s ease-in-out infinite alternate;
+      }
+
+      @keyframes loading-pulse {
+        to {
+          transform: scale(1.08);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #loading.starting img {
+          animation: none;
+        }
+      }
+
+      #loading.failed #loading-track,
+      #loading:not(.failed) button {
+        display: none;
+      }
+
+      #update {
+        position: fixed;
+        top: calc(env(safe-area-inset-top) + 8px);
+        left: 50%;
+        z-index: 4;
+        display: flex;
+        transform: translateX(-50%);
+        border-radius: 10px;
+        background-color: #2980b9;
+        box-shadow: 0 4px 16px rgb(0 0 0 / 50%);
+        white-space: nowrap;
+      }
+
+      #update[hidden] {
+        display: none;
+      }
+
+      #loading button,
+      #update button {
+        min-height: 44px;
+        padding: 0 16px;
+        border: 0;
+        border-radius: 10px;
+        background-color: #2980b9;
+        color: #fff;
+        font: 600 16px system-ui, -apple-system, sans-serif;
       }
 
       /* Phones are portrait only. iOS has no orientation lock, and Android only locks in
@@ -100,7 +210,71 @@
       <div class="icon">📱↻</div>
       <div>Please rotate your phone to portrait</div>
     </div>
+    <div id="loading">
+      <img src="icon-192.png" alt="" />
+      <h1>WG-Rad</h1>
+      <div id="loading-track"><div id="loading-bar"></div></div>
+      <div id="loading-text" role="status">Loading…</div>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </div>
+    <div id="update" role="status" hidden>
+      <button type="button" id="update-apply">New version – tap to reload</button>
+      <button type="button" id="update-later" aria-label="Later">✕</button>
+    </div>
     <script>
+      // Driven by initializer.mjs (download) and src/main.rs (first frames drawn).
+      window.loadingScreen = (() => {
+        // Set by scripts/stamp-build.py. Browsers report progress in uncompressed bytes, but
+        // the server only announces the compressed size.
+        const wasmSize = Number("__WASM_SIZE__");
+        const root = document.getElementById("loading");
+        const bar = document.getElementById("loading-bar");
+        const text = document.getElementById("loading-text");
+        let finished = false;
+
+        function fail(error) {
+          // winit leaves main() by throwing this on purpose; the app is running fine.
+          if (finished || String(error).includes("Using exceptions for control flow")) return;
+          finished = true;
+          console.error("Start failed:", error);
+          root.className = "failed";
+          text.textContent = navigator.onLine
+            ? "WG-Rad could not be started."
+            : "You are offline. Connect to the internet and try again.";
+        }
+
+        // Also catches scripts that fail to load (hence "capture"), and crashes while starting.
+        const onError = (event) => {
+          if (event.target instanceof HTMLScriptElement) fail("script failed to load");
+          else if (event.error) fail(event.error);
+        };
+        const onRejection = (event) => fail(event.reason);
+        window.addEventListener("error", onError, true);
+        window.addEventListener("unhandledrejection", onRejection);
+
+        return {
+          progress(current, total) {
+            const fraction = Math.min(current / (wasmSize || total || Infinity), 1);
+            bar.style.transform = `scaleX(${fraction})`;
+            text.textContent = `Loading… ${Math.round(fraction * 100)} %`;
+          },
+          starting() {
+            if (finished) return;
+            bar.style.transform = "scaleX(1)";
+            root.classList.add("starting");
+            text.textContent = "Starting…";
+          },
+          fail,
+          done() {
+            finished = true;
+            window.removeEventListener("error", onError, true);
+            window.removeEventListener("unhandledrejection", onRejection);
+            root.className = "done";
+            setTimeout(() => root.remove(), 400);
+          },
+        };
+      })();
+
       // The first AudioContext of a page starts the browser's audio stack, which stalls
       // the main thread for a noticeable time on phones. Pay that while loading, not
       // in the frame where the game creates its own context after the first tap.
@@ -110,18 +284,75 @@
         if (Ctx) window.__audioWarmup = new Ctx();
       } catch (e) {}
 
-      if ("serviceWorker" in navigator) {
-        window.addEventListener("load", () => {
-          navigator.serviceWorker
-            .register("./sw.js")
-            .then((reg) => {
-              console.log("Service Worker registered!");
-            })
-            .catch((err) => {
-              console.log("SW registration failed: ", err);
-            });
+      // Offline support and updates, see sw.js. Off for `trunk serve`, where it would keep
+      // showing the previous build. To test it, run `trunk serve --release --no-autoreload`
+      // (the reload script changes index.html, which fails the integrity check) and open
+      // http://localhost:8080/?sw.
+      (async function setUpUpdates() {
+        if (!("serviceWorker" in navigator)) return;
+        const isLocal = ["localhost", "127.0.0.1"].includes(location.hostname);
+        if (isLocal && !new URLSearchParams(location.search).has("sw")) {
+          (await navigator.serviceWorker.getRegistration())?.unregister();
+          return;
+        }
+
+        const banner = document.getElementById("update");
+        let waiting = null;
+        let reloading = false;
+        const offer = (worker) => {
+          waiting = worker;
+          banner.hidden = false;
+        };
+        document.getElementById("update-later").onclick = () => (banner.hidden = true);
+        document.getElementById("update-apply").onclick = () => {
+          reloading = true;
+          // Another tab may have applied the update already.
+          if (waiting.state === "installed") waiting.postMessage("activate-update");
+          else location.reload();
+        };
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (reloading) location.reload();
         });
-      }
+
+        // Installing downloads files too: let the app itself go first.
+        if (document.readyState !== "complete") {
+          await new Promise((resolve) => window.addEventListener("load", resolve));
+        }
+        try {
+          const registration = await navigator.serviceWorker.register("./sw.js", {
+            updateViaCache: "none",
+          });
+          const watch = (worker) => {
+            const check = () => {
+              // Without an active worker this is the first install, not an update.
+              if (worker.state === "installed" && registration.active) offer(worker);
+            };
+            worker.addEventListener("statechange", check);
+            check();
+          };
+          if (registration.waiting) watch(registration.waiting);
+          if (registration.installing) watch(registration.installing);
+          registration.addEventListener("updatefound", () => watch(registration.installing));
+          // An installed app can stay open for days.
+          document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "visible") registration.update().catch(() => {});
+          });
+        } catch (error) {
+          console.log("Service worker registration failed:", error);
+        }
+      })();
+
+      // "Force Update" in the menu: drop everything stored except the players.
+      window.forceUpdate = async () => {
+        try {
+          (await navigator.serviceWorker?.getRegistration())?.unregister();
+          for (const name of await caches.keys()) {
+            if (name.startsWith("gluecksrad-")) await caches.delete(name);
+          }
+        } finally {
+          location.reload();
+        }
+      };
 
       // Where the browser allows it (Android, mostly in installed/fullscreen mode), lock
       // phones to portrait. Tablets are excluded by their smaller screen side; elsewhere the

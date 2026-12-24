@@ -527,7 +527,7 @@ fn render_menu(
                         )
                         .clicked()
                     {
-                        let _ = js_sys::eval("caches.keys().then(k => Promise.all(k.map(c => caches.delete(c)))).then(() => location.reload())");
+                        let _ = js_sys::eval("window.forceUpdate()");
                     }
                 }
             });
