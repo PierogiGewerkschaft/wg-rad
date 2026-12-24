@@ -1,5 +1,6 @@
 use crate::audio::AudioEngine;
 use crate::config::AppConfig;
+use crate::fonts::FontAtlas;
 use crate::player::{
     AddPlayerError, AllOrNothingOutcome, AllOrNothingPhase, DebugSettings, Player, PlayerList,
     RoundAction, SessionRoster, Winner, can_offer_all_or_nothing, eligible_teammates,
@@ -87,7 +88,7 @@ const FIXED_LABELS: &[(&str, f32)] = &[
     ("Back to Menu", 22.0),
     ("🎲 Spin", 20.0),
     ("Cancel", 20.0),
-    ("✓ 50 : 50", 16.0),
+    ("✔ 50 : 50", 16.0),
     (" ()", 36.0),
     (" ()", 42.0),
     (" + ", 15.0),
@@ -105,6 +106,7 @@ const NAME_SIZES: &[f32] = &[15.0, LEGEND_FONT_SIZE, 36.0, 42.0, 56.0];
 fn prewarm_glyphs(
     mut contexts: EguiContexts,
     player_list: Res<PlayerList>,
+    font_atlas: Res<FontAtlas>,
     mut warmed_for: Local<Option<(u64, u32)>>,
     mut frames: Local<u32>,
 ) {
@@ -113,7 +115,11 @@ fn prewarm_glyphs(
     let Some(ctx) = contexts.try_ctx_mut() else {
         return;
     };
-    // The custom fonts from `configure_egui_fonts` apply from the next egui frame on.
+    // New fonts apply from the next egui frame on, and start with an empty atlas.
+    if font_atlas.is_changed() {
+        *frames = 0;
+        *warmed_for = None;
+    }
     if *frames < 2 {
         *frames += 1;
         return;
@@ -986,7 +992,7 @@ fn draw_balance_bar(
     ui.vertical_centered(|ui| {
         if is_even {
             ui.label(
-                egui::RichText::new("✓ 50 : 50")
+                egui::RichText::new("✔ 50 : 50")
                     .size(16.0)
                     .strong()
                     .color(egui::Color32::from_rgb(80, 220, 120)),

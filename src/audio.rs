@@ -1,10 +1,9 @@
 use crate::config::AudioConfig;
 use crate::state::AppState;
 use bevy::prelude::*;
-use kira::sound::static_sound::StaticSoundData;
-use kira::{AudioManager, DefaultBackend};
+use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
+use kira::{AudioManager, DefaultBackend, Frame};
 use std::f32::consts::PI;
-use std::io::Cursor;
 
 pub struct AudioPlugin;
 
@@ -28,40 +27,32 @@ pub struct AudioEngine {
     pub manager: AudioManager<DefaultBackend>,
 }
 
-fn build_wav(duration: f32, generator: impl Fn(f32) -> f32) -> StaticSoundData {
+/// Fills the sample buffer directly, so no audio file decoder has to ship with the app.
+fn synthesize(duration: f32, generator: impl Fn(f32) -> f32) -> StaticSoundData {
     let sample_rate = 44100;
     let num_samples = (sample_rate as f32 * duration) as usize;
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::new(&mut cursor, spec).unwrap();
-        for i in 0..num_samples {
-            let t = i as f32 / sample_rate as f32;
-            let val = generator(t).clamp(-1.0, 1.0);
-            writer.write_sample((val * i16::MAX as f32) as i16).unwrap();
-        }
+    StaticSoundData {
+        sample_rate,
+        frames: (0..num_samples)
+            .map(|i| Frame::from_mono(generator(i as f32 / sample_rate as f32).clamp(-1.0, 1.0)))
+            .collect(),
+        settings: StaticSoundSettings::default(),
+        slice: None,
     }
-    cursor.set_position(0);
-    StaticSoundData::from_cursor(cursor).unwrap()
 }
 
 fn setup_audio_data(mut commands: Commands, config: Res<AudioConfig>) {
-    let tick = build_wav(config.tick_duration, |t| {
+    let tick = synthesize(config.tick_duration, |t| {
         let env = (1.0 - t / config.tick_duration).powi(3);
         (t * config.tick_base_freq * 2.0 * PI).sin() * env * config.tick_volume
     });
-    let respin = build_wav(config.respin_duration, |t| {
+    let respin = synthesize(config.respin_duration, |t| {
         let env = (1.0 - t / config.respin_duration).powi(2);
         let freq = config.respin_start_freq
             + (config.respin_end_freq - config.respin_start_freq) * (t / config.respin_duration);
         (t * freq * 2.0 * PI).sin() * env * config.respin_volume
     });
-    let win = build_wav(config.win_duration, |t| {
+    let win = synthesize(config.win_duration, |t| {
         let env = (1.0 - t / config.win_duration).powi(2);
         let c = (t * 523.25 * 2.0 * PI).sin();
         let e = (t * 659.25 * 2.0 * PI).sin();

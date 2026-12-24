@@ -24,10 +24,18 @@
     <link data-trunk rel="copy-file" href="favicon.ico" />
     <link data-trunk rel="copy-file" href="icon-192.png" />
     <link data-trunk rel="copy-file" href="icon.png" />
-    <link data-trunk rel="copy-dir" href="assets" />
+    <!-- The other fonts are built into the wasm. -->
+    <link
+      data-trunk
+      rel="copy-file"
+      href="assets/font/NotoEmoji-Regular.ttf"
+      data-target-path="assets/font"
+    />
     <link
       data-trunk
       rel="rust"
+      data-wasm-opt="z"
+      data-wasm-opt-params="--enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue"
       data-initializer="initializer.mjs"
     />
 

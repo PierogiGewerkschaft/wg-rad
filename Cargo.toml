@@ -22,8 +22,8 @@ bevy = { version = "0.14", default-features = false, features = [
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 rand = "0.8"
-kira = "0.12"
-hound = "3.5"
+# Sounds are synthesized in src/audio.rs, so none of the file decoders are needed.
+kira = { version = "0.12", default-features = false, features = ["cpal"] }
 
 getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
@@ -39,10 +39,13 @@ bevy_egui = { version = "0.28", default-features = false, features = ["render"] 
 getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
 js-sys = "0.3"
-web-sys = { version = "0.3.95", features = ["Window", "Storage"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3.95", features = ["Window", "Storage", "Response"] }
 
 [profile.release]
-# Smaller, faster wasm: whole-program optimization, and no symbol names in the binary.
+# Smaller wasm: whole-program optimization, optimized for size, no symbol names in the binary.
 lto = true
 codegen-units = 1
+opt-level = "z"
 strip = true

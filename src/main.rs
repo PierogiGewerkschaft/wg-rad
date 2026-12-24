@@ -1,6 +1,7 @@
 #![allow(unused_imports)]
 mod audio;
 mod config;
+mod fonts;
 mod particles;
 mod player;
 mod state;
@@ -12,7 +13,6 @@ use crate::stats::simulate_wheel_stats;
 use bevy::diagnostic::FrameTimeDiagnosticsPlugin;
 use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
-use bevy_egui::{EguiContexts, egui};
 use state::AppState;
 
 fn main() {
@@ -36,13 +36,14 @@ fn main() {
         .init_resource::<config::AudioConfig>()
         .init_resource::<config::AppConfig>()
         .add_plugins((
+            fonts::FontPlugin,
             player::PlayerPlugin,
             audio::AudioPlugin,
             particles::ParticlePlugin,
             ui::UiPlugin,
             wheel::WheelPlugin,
         ))
-        .add_systems(Startup, (setup_camera, configure_egui_fonts));
+        .add_systems(Startup, setup_camera);
     // app.add_systems(Startup, simulate_wheel_stats);
     #[cfg(target_arch = "wasm32")]
     app.add_systems(Update, hide_loading_screen);
@@ -51,36 +52,6 @@ fn main() {
 
 fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera2dBundle::default());
-}
-
-pub fn configure_egui_fonts(mut contexts: EguiContexts) {
-    let mut fonts = egui::FontDefinitions::default();
-
-    fonts.font_data.insert(
-        "main_font".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/font/FiraSans-Bold.ttf")),
-    );
-
-    fonts.font_data.insert(
-        "noto_emoji".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/font/NotoEmoji-Regular.ttf")),
-    );
-
-    let proportional = fonts
-        .families
-        .get_mut(&egui::FontFamily::Proportional)
-        .unwrap();
-    proportional.insert(0, "main_font".to_owned());
-    proportional.insert(1, "noto_emoji".to_owned());
-
-    let monospace = fonts
-        .families
-        .get_mut(&egui::FontFamily::Monospace)
-        .unwrap();
-    monospace.insert(0, "main_font".to_owned());
-    monospace.insert(1, "noto_emoji".to_owned());
-
-    contexts.ctx_mut().set_fonts(fonts);
 }
 
 /// Removes the loading screen of index.html once the menu is drawn and the pipeline warm-up in
