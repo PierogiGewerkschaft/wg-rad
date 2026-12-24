@@ -24,7 +24,7 @@ impl Default for WheelConfig {
             base_friction: 3.5,
             dramatic_finish_threshold: 3.0,
             dramatic_friction_multiplier: 0.1,
-            respin_base_chance_per_sec: 0.02,
+            respin_base_chance_per_sec: 0.01, // About 1 in 3 spins gets a respin, see stats.rs
             respin_dramatic_chance_multiplier: 4.0,
             respin_boost_min: 10.0,
             respin_boost_max: 15.0,
