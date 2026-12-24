@@ -1,9 +1,9 @@
 use crate::audio::AudioEngine;
 use crate::config::AppConfig;
 use crate::player::{
-    AllOrNothingOutcome, AllOrNothingPhase, DebugSettings, Player, PlayerList, RoundAction,
-    SessionRoster, Winner, can_offer_all_or_nothing, eligible_teammates, required_teammate_count,
-    round_action, team_joined_names,
+    AddPlayerError, AllOrNothingOutcome, AllOrNothingPhase, DebugSettings, Player, PlayerList,
+    RoundAction, SessionRoster, Winner, can_offer_all_or_nothing, eligible_teammates,
+    required_teammate_count, round_action, team_joined_names,
 };
 use crate::state::AppState;
 use crate::wheel::{CurrentPlayer, WheelDebugInfo, WheelLegend, WheelLegendEntry};
@@ -180,6 +180,15 @@ fn active_player_count(player_list: &PlayerList) -> usize {
         .count()
 }
 
+fn add_player_notice(result: &Result<String, AddPlayerError>, raw_name: &str) -> Option<String> {
+    match result {
+        Err(AddPlayerError::Duplicate) => {
+            Some(format!("{} is already in the list", raw_name.trim()))
+        }
+        _ => None,
+    }
+}
+
 fn try_init_audio(commands: &mut Commands, engine: &Option<ResMut<AudioEngine>>) {
     if engine.is_none()
         && let Ok(manager) = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
@@ -231,6 +240,7 @@ fn render_menu(
     mut debug_settings: ResMut<DebugSettings>,
     #[cfg_attr(target_arch = "wasm32", allow(unused_variables, unused_mut))]
     mut new_player_name: Local<String>,
+    mut add_notice: Local<Option<String>>,
     mut commands: Commands,
     engine: Option<ResMut<AudioEngine>>,
 ) {
@@ -392,16 +402,15 @@ fn render_menu(
                             .rounding(6.0),
                     );
 
-                    if (add_btn.clicked()
-                        || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))))
-                        && !new_player_name.is_empty()
+                    if add_btn.clicked()
+                        || (edit_res.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     {
-                        player_list.players.push(Player {
-                            name: new_player_name.clone(),
-                            is_active: true,
-                        });
-                        new_player_name.clear();
-                        state_changed = true;
+                        let result = player_list.add(&new_player_name, true);
+                        *add_notice = add_player_notice(&result, &new_player_name);
+                        if result.is_ok() {
+                            new_player_name.clear();
+                            state_changed = true;
+                        }
                         edit_res.request_focus();
                     }
                 }
@@ -421,17 +430,22 @@ fn render_menu(
                         && let Some(window) = web_sys::window()
                         && let Ok(Some(name)) = window.prompt_with_message("Enter player name:")
                     {
-                        let trimmed = name.trim();
-                        if !trimmed.is_empty() {
-                            player_list.players.push(Player {
-                                name: trimmed.to_string(),
-                                is_active: true,
-                            });
-                            state_changed = true;
-                        }
+                        let result = player_list.add(&name, true);
+                        *add_notice = add_player_notice(&result, &name);
+                        state_changed |= result.is_ok();
                     }
                 }
             });
+            if let Some(notice) = add_notice.as_ref() {
+                ui.add_space(6.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(notice)
+                            .size(15.0)
+                            .color(egui::Color32::from_rgb(255, 200, 90)),
+                    );
+                });
+            }
 
             if state_changed {
                 player_list.save();
@@ -504,16 +518,16 @@ fn render_menu(
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new("🔄 Force Update").size(14.0).color(egui::Color32::GRAY),
+                                egui::RichText::new("🔄 Force Update")
+                                    .size(14.0)
+                                    .color(egui::Color32::GRAY),
                             )
                             .fill(egui::Color32::TRANSPARENT)
                             .frame(false),
                         )
                         .clicked()
                     {
-                        let _ = js_sys::eval(
-                            "caches.keys().then(k => Promise.all(k.map(c => caches.delete(c)))).then(() => location.reload())"
-                        );
+                        let _ = js_sys::eval("caches.keys().then(k => Promise.all(k.map(c => caches.delete(c)))).then(() => location.reload())");
                     }
                 }
             });
@@ -900,20 +914,12 @@ fn add_teammate_candidate(
     required_picks: usize,
     raw_name: &str,
 ) -> bool {
-    let trimmed = raw_name.trim();
-    if trimmed.is_empty() {
+    let Ok(name) = player_list.add(raw_name, false) else {
         return false;
-    }
-    if player_list.players.iter().any(|p| p.name == trimmed) {
-        return false;
-    }
-    player_list.players.push(Player {
-        name: trimmed.to_string(),
-        is_active: false,
-    });
+    };
     player_list.save();
     if selected_names.len() < required_picks {
-        selected_names.push(trimmed.to_string());
+        selected_names.push(name);
     }
     true
 }
