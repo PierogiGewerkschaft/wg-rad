@@ -25,7 +25,6 @@ rand = "0.8"
 # Sounds are synthesized in src/audio.rs, so none of the file decoders are needed.
 kira = { version = "0.12", default-features = false, features = ["cpal"] }
 
-getrandom = { version = "0.3", features = ["wasm_js"] }
 uuid = { version = "1.23", features = ["js"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -44,8 +43,10 @@ wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3.95", features = ["Window", "Storage", "Response"] }
 
 [profile.release]
-# Smaller wasm: whole-program optimization, optimized for size, no symbol names in the binary.
+# Smaller wasm: whole-program optimization, optimized for size, no debug info. A full
+# strip would also remove the list of wasm features that wasm-bindgen reads; the symbol names
+# left behind are dropped by wasm-opt.
 lto = true
 codegen-units = 1
 opt-level = "z"
-strip = true
+strip = "debuginfo"

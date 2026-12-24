@@ -15,6 +15,11 @@ use bevy::prelude::*;
 use bevy_egui::EguiPlugin;
 use state::AppState;
 
+// Only a dependency to turn on its browser support: ahash (used by bevy) needs that in the
+// versions that still use getrandom 0.3.
+#[cfg(target_arch = "wasm32")]
+use getrandom as _;
+
 fn main() {
     let mut app = App::new();
     app.insert_resource(Msaa::Sample4)

@@ -30,9 +30,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Install Trunk
-        uses: jetli/trunk-action@v0.5.1
+        uses: taiki-e/install-action@v2
         with:
-          version: "latest"
+          tool: trunk
 
       - name: Setup Pages
         uses: actions/configure-pages@v6
