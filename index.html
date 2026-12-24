@@ -126,6 +126,13 @@
         line-height: 1.4;
       }
 
+      #loading-error {
+        max-width: 80vw;
+        color: #7d7d88;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+
       /* Starting the wasm blocks the main thread; transform animations keep running. */
       #loading.starting img {
         animation: loading-pulse 1s ease-in-out infinite alternate;
@@ -224,6 +231,7 @@
       <div id="loading-track"><div id="loading-bar"></div></div>
       <div id="loading-text" role="status">Loading…</div>
       <button type="button" onclick="location.reload()">Try again</button>
+      <div id="loading-error"></div>
     </div>
     <div id="update" role="status" hidden>
       <button type="button" id="update-apply">New version – tap to reload</button>
@@ -240,12 +248,28 @@
         const text = document.getElementById("loading-text");
         let finished = false;
 
+        // Most failed starts are gone after a reload (a deploy in progress, the previous page
+        // still holding memory), so do that once before bothering anyone.
+        const RETRIED = "gluecksrad_retried";
+        function retryOnce() {
+          try {
+            if (!navigator.onLine || sessionStorage.getItem(RETRIED)) return false;
+            sessionStorage.setItem(RETRIED, "1");
+          } catch {
+            return false; // Without storage this could reload forever.
+          }
+          location.reload();
+          return true;
+        }
+
         function fail(error) {
           // winit leaves main() by throwing this on purpose; the app is running fine.
           if (finished || String(error).includes("Using exceptions for control flow")) return;
           finished = true;
           console.error("Start failed:", error);
+          if (retryOnce()) return;
           root.className = "failed";
+          document.getElementById("loading-error").textContent = String(error).slice(0, 200);
           text.textContent = navigator.onLine
             ? "WG-Rad could not be started."
             : "You are offline. Connect to the internet and try again.";
@@ -253,7 +277,7 @@
 
         // Also catches scripts that fail to load (hence "capture"), and crashes while starting.
         const onError = (event) => {
-          if (event.target instanceof HTMLScriptElement) fail("script failed to load");
+          if (event.target instanceof HTMLScriptElement) fail("A script failed to load");
           else if (event.error) fail(event.error);
         };
         const onRejection = (event) => fail(event.reason);
@@ -275,6 +299,9 @@
           fail,
           done() {
             finished = true;
+            try {
+              sessionStorage.removeItem(RETRIED);
+            } catch {}
             window.removeEventListener("error", onError, true);
             window.removeEventListener("unhandledrejection", onRejection);
             root.className = "done";
@@ -353,7 +380,8 @@
       // "Force Update" in the menu: drop everything stored except the players.
       window.forceUpdate = async () => {
         try {
-          (await navigator.serviceWorker?.getRegistration())?.unregister();
+          const registration = await navigator.serviceWorker?.getRegistration();
+          await registration?.unregister();
           for (const name of await caches.keys()) {
             if (name.startsWith("gluecksrad-")) await caches.delete(name);
           }

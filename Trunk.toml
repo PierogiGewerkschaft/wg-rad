@@ -1,7 +1,9 @@
 [build]
 target = "index.html"
 dist = "dist"
-filehash = false
+# Browsers may keep files for 10 minutes on GitHub Pages. With a hash in the name, the page of a
+# new release can never pick up a script of the previous one.
+filehash = true
 
 [serve]
 port = 8080

@@ -13,16 +13,23 @@ import os
 from pathlib import Path
 
 DIST = Path(os.environ["TRUNK_STAGING_DIR"])
-# Everything needed to start offline. Other files are fetched when they are needed.
+# Everything needed to start offline; "*" stands for the hash trunk adds. Other files are fetched when they are needed.
 FILES = [
     "index.html",
-    "gluecksrad.js",
-    "gluecksrad_bg.wasm",
-    "initializer.mjs",
+    "gluecksrad-*.js",
+    "gluecksrad-*_bg.wasm",
+    "initializer*.mjs",
     "manifest.json",
     "icon-192.png",
     "favicon.ico",
 ]
+
+
+def find(pattern):
+    matches = list(DIST.glob(pattern))
+    if len(matches) != 1:
+        raise SystemExit(f"expected exactly one {pattern}, found {matches}")
+    return matches[0]
 
 
 def replace(name, placeholder, value):
@@ -33,12 +40,13 @@ def replace(name, placeholder, value):
     path.write_text(text.replace(placeholder, value), encoding="utf-8")
 
 
-replace("index.html", '"__WASM_SIZE__"', str((DIST / "gluecksrad_bg.wasm").stat().st_size))
+replace("index.html", '"__WASM_SIZE__"', str(find("gluecksrad-*_bg.wasm").stat().st_size))
 
 files = {}
-for name in FILES:
-    digest = hashlib.sha384((DIST / name).read_bytes()).digest()
-    files[name] = "sha384-" + base64.b64encode(digest).decode()
+for pattern in FILES:
+    path = find(pattern)
+    digest = hashlib.sha384(path.read_bytes()).digest()
+    files[path.name] = "sha384-" + base64.b64encode(digest).decode()
 listing = json.dumps(files, indent=2)
 build_id = hashlib.sha256((listing + (DIST / "sw.js").read_text()).encode()).hexdigest()[:12]
 replace("sw.js", '"__BUILD_ID__"', json.dumps(build_id))
