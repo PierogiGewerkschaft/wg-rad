@@ -1,5 +1,4 @@
 # custom
-Cargo.lock
 players*.json
 update.sh
 dist
